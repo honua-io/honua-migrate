@@ -1154,4 +1154,5 @@ def test_apply_rejects_duplicate_bundle_output_paths(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code != 0
-    assert "must be distinct" in unstyle(result.output)
+    assert isinstance(result.exception, MigrationError)
+    assert "must be distinct" in str(result.exception)
