@@ -7,6 +7,7 @@ runs:
       with:
         dotnet-version: "10.0.x"
     - shell: bash
+      working-directory: ${{ github.workspace }}
       run: |
         dotnet publish src/honua_migrate/services/dotnet -c Release -o "$RUNNER_TEMP/import-helper"
         test -x "$RUNNER_TEMP/import-helper/honua-migrate-import"
