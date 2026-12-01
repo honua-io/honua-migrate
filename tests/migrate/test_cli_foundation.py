@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 import honua_migrate.app as app
 from honua_migrate.app import cli_app
 from honua_migrate.cli import main
-from honua_migrate.contracts import EXIT_APPLY_REFUSED, EXIT_UNAVAILABLE, MigrationPlan
+from honua_migrate.contracts import EXIT_APPLY_REFUSED, MigrationPlan
 
 
 def test_root_help_exposes_the_migration_command_tree() -> None:
@@ -33,7 +33,7 @@ def test_assess_nests_the_legacy_read_only_cli() -> None:
 
 
 def test_placeholders_are_explicit_and_safe() -> None:
-    assert main(["plan", "create"]) == EXIT_UNAVAILABLE
+    assert main(["plan", "create"]) == 2
     assert main(["apply", "plan"]) == EXIT_APPLY_REFUSED
 
 

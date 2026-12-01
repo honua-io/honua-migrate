@@ -53,7 +53,7 @@ def test_canonical_commands_are_mounted_without_replacing_placeholders() -> None
     assert "run" in runner.invoke(cli_app, ["apply", "--help"]).output
     assert "resume" in runner.invoke(cli_app, ["apply", "--help"]).output
     assert "compare" in runner.invoke(cli_app, ["reconcile", "--help"]).output
-    assert main(["plan", "create"]) == EXIT_UNAVAILABLE
+    assert main(["plan", "create"]) == 2
     assert main(["apply", "plan"]) == EXIT_APPLY_REFUSED
 
 

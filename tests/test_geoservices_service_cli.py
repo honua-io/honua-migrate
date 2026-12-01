@@ -6,6 +6,7 @@ import pytest
 import responses
 from typer.testing import CliRunner
 
+from honua_migrate.services.sdk_import import SdkImportError
 from honua_migrate.services.geoservices_rest import (
     API_PREFIX,
     GeoServicesClient,
@@ -98,7 +99,7 @@ def test_discover_is_read_only_does_not_retry_and_redacts_credentials(tmp_path):
 
 
 @responses.activate
-def test_apply_injects_runtime_credential_and_round_trips_optional_fields(tmp_path):
+def test_apply_injects_runtime_credential_and_round_trips_optional_fields(tmp_path, sdk_call):
     plan = tmp_path / "plan.json"
     plan_result = _plan(
         plan,
@@ -134,15 +135,9 @@ def test_apply_injects_runtime_credential_and_round_trips_optional_fields(tmp_pa
     assert "SOURCE_SECRET" not in plan.read_text(encoding="utf-8")
 
     _stub_ready_import_target()
-    responses.add(
-        responses.POST,
-        f"https://honua.test{API_PREFIX}/start",
-        json={
-            "jobId": "job-1",
-            "credentials": {"accessTokenSecretReference": "env:SOURCE_SECRET"},
-        },
-        status=202,
-    )
+    sdk_call.return_value = {
+        "jobId": "job-1", "credentials": {"accessTokenSecretReference": "env:SOURCE_SECRET"}
+    }
     output = tmp_path / "apply.json"
     apply_result = _invoke(
         [
@@ -158,9 +153,9 @@ def test_apply_injects_runtime_credential_and_round_trips_optional_fields(tmp_pa
     )
     assert apply_result.exit_code == 0, apply_result.output
 
-    sent = json.loads(
-        next(call.request.body for call in responses.calls if call.request.method == "POST")
-    )
+    sdk_call.assert_called_once()
+    operation, target, _, sent, _ = sdk_call.call_args.args
+    assert operation == "start" and target == HONUA_ENV["HONUA_URL"]
     assert sent == {
         "serviceUrl": SOURCE_URL,
         "layerId": 7,
@@ -189,7 +184,7 @@ def test_apply_injects_runtime_credential_and_round_trips_optional_fields(tmp_pa
 
 
 @responses.activate
-def test_relationships_file_plans_the_related_table_and_apply_omits_evidence(tmp_path):
+def test_relationships_file_plans_the_related_table_and_apply_omits_evidence(tmp_path, sdk_call):
     catalog = tmp_path / "relationships.json"
     catalog.write_text(
         json.dumps(
@@ -250,15 +245,10 @@ def test_relationships_file_plans_the_related_table_and_apply_omits_evidence(tmp
     assert "relationships" not in actions[1]["request"]
 
     _stub_ready_import_target()
-    responses.add(responses.POST, f"https://honua.test{API_PREFIX}/start", json={"jobId": "job-a"}, status=202)
-    responses.add(responses.POST, f"https://honua.test{API_PREFIX}/start", json={"jobId": "job-b"}, status=202)
+    sdk_call.side_effect = [{"jobId": "job-a"}, {"jobId": "job-b"}]
     apply_result = _invoke(["apply", str(plan), "--yes"], env=HONUA_ENV)
     assert apply_result.exit_code == 0, apply_result.output
-    sent = [
-        json.loads(call.request.body)
-        for call in responses.calls
-        if call.request.method == "POST"
-    ]
+    sent = [call.args[3] for call in sdk_call.call_args_list]
     assert [item["layerId"] for item in sent] == [0, 1]
     assert all("relationships" not in item for item in sent)
     assert all(item["targetSchema"] == "reviewed_destination" for item in sent)
@@ -360,17 +350,12 @@ def test_mutations_require_acknowledgement_before_files_env_or_ids(monkeypatch, 
 
 
 @responses.activate
-def test_get_retries_but_mutations_do_not_retry():
+def test_get_retries_but_mutations_do_not_retry(sdk_call):
     client = GeoServicesClient("https://honua.test", "key", retries=1, sleeper=lambda _: None)
-    responses.add(
-        responses.POST,
-        f"https://honua.test{API_PREFIX}/start",
-        status=503,
-        json={"message": "busy"},
-    )
+    sdk_call.side_effect = SdkImportError("HTTP 503", retryable=True)
     with pytest.raises(GeoServicesMigrationError):
         client.start({"serviceUrl": SOURCE_URL, "layerId": 0, "tableName": "p"})
-    assert len(responses.calls) == 1
+    sdk_call.assert_called_once()
 
     responses.add(
         responses.POST,
@@ -380,7 +365,7 @@ def test_get_retries_but_mutations_do_not_retry():
     )
     with pytest.raises(GeoServicesMigrationError):
         client.cancel("a1")
-    assert len(responses.calls) == 2
+    assert len(responses.calls) == 1
 
     responses.add(
         responses.GET,
@@ -681,7 +666,7 @@ def test_related_table_names_match_the_server_rule_before_apply(tmp_path):
 
 
 @responses.activate
-def test_partial_apply_keeps_started_job_ids(tmp_path):
+def test_partial_apply_keeps_started_job_ids(tmp_path, sdk_call):
     catalog = tmp_path / "relationships.json"
     catalog.write_text(
         json.dumps(
@@ -708,18 +693,7 @@ def test_partial_apply_keeps_started_job_ids(tmp_path):
         ]
     ).exit_code == 0
     _stub_ready_import_target()
-    responses.add(
-        responses.POST,
-        f"https://honua.test{API_PREFIX}/start",
-        json={"jobId": "job-a"},
-        status=202,
-    )
-    responses.add(
-        responses.POST,
-        f"https://honua.test{API_PREFIX}/start",
-        json={"message": "table rejected"},
-        status=400,
-    )
+    sdk_call.side_effect = [{"jobId": "job-a"}, SdkImportError("HTTP 400")]
     output = tmp_path / "apply.json"
     result = _invoke(
         ["apply", str(plan), "--yes", "--output", str(output)],
@@ -735,16 +709,11 @@ def test_partial_apply_keeps_started_job_ids(tmp_path):
 
 
 @responses.activate
-def test_apply_echoes_the_job_id_when_the_receipt_file_cannot_be_written(tmp_path):
+def test_apply_echoes_the_job_id_when_the_receipt_file_cannot_be_written(tmp_path, sdk_call):
     plan = tmp_path / "plan.json"
     assert _plan(plan).exit_code == 0
     _stub_ready_import_target()
-    responses.add(
-        responses.POST,
-        f"https://honua.test{API_PREFIX}/start",
-        json={"jobId": "job-kept"},
-        status=202,
-    )
+    sdk_call.return_value = {"jobId": "job-kept"}
     parent = tmp_path / "not-a-directory"
     parent.write_text("x", encoding="utf-8")
     result = _invoke(
@@ -784,6 +753,6 @@ def test_arcgis_client_refuses_to_follow_a_redirect_with_the_api_key():
 
     client = GeoServicesClient("https://honua.test", "key", session=Session())
     with pytest.raises(GeoServicesMigrationError, match="redirect"):
-        client.start({"serviceUrl": SOURCE_URL, "layerId": 0, "tableName": "parcels"})
+        client.discover({"serviceUrl": SOURCE_URL})
     assert seen["allow_redirects"] is False
     assert seen["headers"]["X-API-Key"] == "key"

@@ -17,7 +17,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Self
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
@@ -26,6 +26,7 @@ import typer
 from honua_migrate.assessment.redaction import sanitize_handoff_url
 from honua_migrate.contract_validation import assert_artifact_safe, validate_contract
 from honua_migrate.contracts import EXIT_PARTIAL, MigrationError, MigrationPlan
+from honua_migrate.services import sdk_import
 from honua_migrate.services.target_readiness import TargetReadinessError, preflight_target
 
 ARTIFACT_VERSION = "honua.arcgis-service-migration/v1"
@@ -434,7 +435,7 @@ def expand_service_plan(origin: Mapping[str, Any], catalog: Mapping[str, Any]) -
 
 @dataclass
 class GeoServicesClient:
-    """Small, injectable HTTP client for the server's GeoServices import API."""
+    """Target operations for GeoServices discovery, import and job management."""
 
     base_url: str
     api_key: str
@@ -461,7 +462,7 @@ class GeoServicesClient:
         retries: int,
         *,
         allow_insecure_http: bool = False,
-    ) -> "GeoServicesClient":
+    ) -> Self:
         return cls(
             _safe_url(
                 honua_url or _get_env("HONUA_URL"),
@@ -542,7 +543,10 @@ class GeoServicesClient:
 
     def start(self, request: Mapping[str, Any]) -> dict[str, Any]:
         # Deliberately not retried: replaying a start could enqueue a duplicate import.
-        return self.request("POST", f"{API_PREFIX}/start", payload=request)
+        try:
+            return sdk_import.invoke("start", self.base_url, self.api_key, request, self.timeout_seconds)
+        except sdk_import.SdkImportError as exc:
+            raise GeoServicesMigrationError(str(exc)) from exc
 
     def status(self, job_id: str, *, deadline: float | None = None) -> dict[str, Any]:
         return self.request("GET", f"{API_PREFIX}/jobs/{_job_id(job_id)}", retry=True, deadline=deadline)
@@ -611,6 +615,27 @@ class GeoServicesClient:
             "status": latest,
         }
 
+
+class AppImportClient(GeoServicesClient):
+    """Use the same typed SDK for the app's import job and published binding."""
+
+    def status(self, job_id: str, *, deadline: float | None = None) -> dict[str, Any]:
+        payload = {"jobId": _job_id(job_id)}
+        for attempt in range(self.retries + 1):
+            timeout = self.timeout_seconds
+            if deadline is not None:
+                timeout = min(timeout, deadline - self.clock())
+                if timeout <= 0:
+                    raise _PollingDeadlineExpired("Import polling deadline expired.")
+            try:
+                return sdk_import.invoke("status", self.base_url, self.api_key, payload, timeout)
+            except sdk_import.SdkImportError as exc:
+                if deadline is not None and self.clock() >= deadline:
+                    raise _PollingDeadlineExpired("Import polling deadline expired.") from exc
+                if not exc.retryable or attempt == self.retries:
+                    raise GeoServicesMigrationError(str(exc)) from exc
+                self._sleep_with_deadline(0.25 * (2**attempt), deadline)
+        raise GeoServicesMigrationError("Invalid retry count for SDK status request.")
 
 
 def _job_id(job_id: str) -> str:

@@ -39,6 +39,7 @@ jobs:
           fi
           if git diff --name-only "$BASE_REF" HEAD -- \
                packages/javascript .github/workflows/javascript-migration.yml \
+               .github/actions/setup-import-helper src/honua_migrate/services/dotnet \
                | grep -q .; then
             echo "value=true" >> "$GITHUB_OUTPUT"
           else
@@ -52,6 +53,8 @@ jobs:
           node-version: 22.12.0
           cache: npm
           cache-dependency-path: packages/javascript/package-lock.json
+      - uses: ./.github/actions/setup-import-helper
+        if: steps.changed.outputs.value == 'true'
       - run: npm ci
         if: steps.changed.outputs.value == 'true'
       - run: npm run typecheck
@@ -64,5 +67,7 @@ jobs:
       - run: npm test
         if: steps.changed.outputs.value == 'true'
       - name: Verify imported-app browser evidence and false-success controls
-        run: npm run test:imported-app
+        run: |
+          npm run test:imported-app
+          node --test upstream/test/real-app-evidence.test.mjs
         if: steps.changed.outputs.value == 'true'

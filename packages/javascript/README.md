@@ -14,6 +14,8 @@ npx honua-js-migrate codemod ./src --write --report migration-report.json
 The JavaScript package supports Node.js 22.12 and newer, matching its SDK 0.2 dependencies.
 Node 20 users must retain the previously published migration release until upgrading Node.
 
+The `demo` and `content import` commands use the Honua .NET Admin SDK to start and monitor hosted-layer imports. Install the helper once on the machine running the CLI. [GeoServices import setup](https://github.com/honua-io/honua-migrate#geoservices-import-setup)
+
 ## Reading the migration report
 
 The `codemod` report's `readiness` is one of:

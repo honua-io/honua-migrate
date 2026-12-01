@@ -60,6 +60,7 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: packages/javascript/package-lock.json
+      - uses: ./.github/actions/setup-import-helper
       - working-directory: packages/javascript
         run: npm ci
       - working-directory: packages/javascript

@@ -1,0 +1,75 @@
+{
+  "repository": "https://github.com/Esri/jsapi-resources.git",
+  "revision": "e9d4aa0d42c1f84ba29d6780188bb94a8a34bc0c",
+  "demoCdn": "https://js.arcgis.com/5.1/",
+  "samples": {
+    "finder": {
+      "layout": "finder-sample",
+      "lock": "finder",
+      "expectedLayers": [
+        "https://services1.arcgis.com/tp9wqSVX1AitKgjd/arcgis/rest/services/LA2028Venues/FeatureServer/0",
+        "https://services1.arcgis.com/tp9wqSVX1AitKgjd/arcgis/rest/services/LA2028Venues/FeatureServer/1",
+        "https://services1.arcgis.com/tp9wqSVX1AitKgjd/arcgis/rest/services/LA2028Venues/FeatureServer/2"
+      ]
+    },
+    "dashboard": {
+      "layout": "dashboard-sample",
+      "lock": "dashboard-sample",
+      "expectedLayers": [
+        "https://services1.arcgis.com/4yjifSiIG17X0gW4/arcgis/rest/services/PowerPlants_WorldResourcesInstitute/FeatureServer/0"
+      ],
+      "formatCandidates": {
+        "https://services1.arcgis.com/4yjifSiIG17X0gW4/arcgis/rest/services/PowerPlants_WorldResourcesInstitute/FeatureServer/0": [
+          "PMTiles",
+          "GeoParquet"
+        ]
+      }
+    },
+    "interactive-filter": {
+      "layout": "interactive-filter-layout",
+      "lock": "interactive-filter-layout",
+      "expectedLayers": [
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/AlpineSummits/FeatureServer/0",
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/Zermatt_hiking_cable_rail/FeatureServer/0",
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/Zermatt_hiking_cable_rail/FeatureServer/1",
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/Zermatt_hiking_cable_rail/FeatureServer/2",
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/Zermatt_labels/FeatureServer/0"
+      ]
+    },
+    "featurelayer-query": {
+      "sha256": "6c94720702e77dd5787cec5eb829e69721e312172a3e3c3423753eaf8c5b49e2",
+      "expectedLayers": [
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/ArcGIS/rest/services/Counties_education_smart_mapping/FeatureServer/0"
+      ]
+    },
+    "query-related-features": {
+      "sha256": "45b849ec3a8a16a523ddd4bbf591d38b6964a000fea455d1781540cd6f55479b",
+      "expectedLayers": [
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/Aggregation_of_USA_Major_Cities_by_hexagon_bins_(3)/FeatureServer/0"
+      ]
+    },
+    "popup-actions": {
+      "sha256": "026c4e957588218b7f03d953cb63d8f1eb51a24f93badb122d8b15bd4c5d40d8",
+      "expectedLayers": [
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/TrailRuns/FeatureServer/0"
+      ]
+    },
+    "visualization-sm-size": {
+      "sha256": "92d072cac954810b1fb9f1ac270dd225bd4a79a50d52fe05e747c0e653470609",
+      "expectedLayers": [
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/counties_politics_poverty/FeatureServer/0"
+      ]
+    },
+    "layers-imagery-pixelvalues": {
+      "sourcePage": "https://developers.arcgis.com/javascript/latest/sample-code/layers-imagery-pixelvalues/",
+      "pageSha256": "34957e21c2f1f1413b02d26331f4b0ee2fe31a6ea72f91507382efabb7614812",
+      "sdk": "https://js.arcgis.com/5.2/",
+      "expectedLayers": [],
+      "formatCandidates": {
+        "https://sampleserver6.arcgisonline.com/arcgis/rest/services/ScientificData/SeaTemperature/ImageServer": [
+          "COG"
+        ]
+      }
+    }
+  }
+}

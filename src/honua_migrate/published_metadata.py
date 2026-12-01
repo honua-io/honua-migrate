@@ -1,0 +1,650 @@
+"""Read the public description of a published layer independently of its data transport."""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from email.utils import parsedate_to_datetime
+import json
+import os
+import re
+from typing import Any
+from urllib.parse import quote
+from xml.etree import ElementTree
+from xml.parsers import expat
+
+import requests
+
+from .contracts import EXIT_INPUT_ERROR, EXIT_REMOTE_ERROR, MigrationError
+from .services.geoservices_rest import GeoServicesClient, _safe_url
+
+SERVICE_KEYS = """
+serviceDescription description mapName copyrightText documentInfo units spatialReference
+itemInfo authoredMetadata initialExtent fullExtent minScale maxScale timeInfo datumTransformations
+""".split()
+LAYER_KEYS = """
+name description copyrightText type geometryType extent spatialReference sourceSpatialReference
+objectIdField globalIdField typeIdField subtypeField displayField fields fieldAliases
+subtypes types templates relationships timeInfo drawingInfo labelingInfo popupInfo attributeRules
+subtypeFieldName defaultSubtypeCode typeIdFieldName defaultSubtypeValue geometryField editingInfo
+defaultVisibility minScale maxScale definitionExpression hasZ hasM hasAttachments
+displayExpression htmlPopupType orderBy itemInfo authoredMetadata
+""".split()
+
+
+def read_body(
+    url: str,
+    *,
+    params=None,
+    headers=None,
+    limit: int = 8 << 20,
+    minimum_revision: int | None = None,
+    optional: bool = False,
+) -> bytes | None:
+    try:
+        with requests.Session() as session:
+            # No ambient .netrc credentials on requests to a publisher or download host.
+            session.trust_env = False
+            with session.get(
+                url,
+                params=params,
+                headers=headers,
+                timeout=(8, 30),
+                allow_redirects=False,
+                stream=True,
+            ) as response:
+                if optional and response.status_code in (400, 404, 405, 410, 501):
+                    return None
+                if response.status_code != 200:
+                    raise ValueError
+                if minimum_revision is not None:
+                    modified = response.headers.get("Last-Modified")
+                    # HTTP dates have one-second precision. A file with unknown or older
+                    # provenance cannot stand in for a versioned published layer.
+                    if (
+                        not modified
+                        or int(parsedate_to_datetime(modified).timestamp())
+                        < minimum_revision // 1000
+                    ):
+                        raise ValueError
+                body = bytearray()
+                for chunk in response.iter_content(65536):
+                    body.extend(chunk)
+                    if len(body) > limit:
+                        raise ValueError
+                return bytes(body)
+    except (
+        requests.RequestException,
+        ValueError,
+        TypeError,
+        OverflowError,
+        RecursionError,
+    ) as exc:
+        raise MigrationError(
+            "Could not read a complete published resource.", exit_code=EXIT_REMOTE_ERROR
+        ) from exc
+
+
+def read_json(url: str, **kwargs) -> dict:
+    body = read_body(url, **kwargs)
+    try:
+        doc = json.loads(body or b"")
+        if not isinstance(doc, dict) or "error" in doc:
+            raise ValueError
+        return doc
+    except (ValueError, RecursionError) as exc:
+        raise MigrationError(
+            "Invalid published JSON resource.", exit_code=EXIT_REMOTE_ERROR
+        ) from exc
+
+
+ITEM_KEYS = """
+title name summary snippet description tags accessInformation licenseInfo credits
+culture extent type typeKeywords spatialReference minScale maxScale
+""".split()
+
+
+def authored(prefix: str, metadata_flag, headers) -> dict:
+    result: dict[str, Any] = {}
+    for kind in ("iteminfo", "metadata"):
+        required = kind == "metadata" and metadata_flag is True
+        if kind == "metadata" and metadata_flag is False:
+            continue
+        body = read_body(
+            prefix + "/" + kind,
+            headers=headers,
+            params={"f": "json"} if kind == "iteminfo" else None,
+            optional=not required,
+        )
+        # Hosted feature layers can return an empty 200 for an optional record.
+        if body is None or (not required and body == b""):
+            continue
+        try:
+            # Some servers answer unknown routes with their HTML directory or a REST error.
+            start = body.lstrip().lower()
+            if not required and (start.startswith((b"<!doctype html", b"<html"))):
+                continue
+            if kind == "iteminfo" or start.startswith(b"{"):
+                item = json.loads(body)
+                if (
+                    isinstance(item, dict)
+                    and not required
+                    and item.get("error", {}).get("code") in (400, 404, 405, 410, 501)
+                ):
+                    continue
+                if kind != "iteminfo" or not isinstance(item, dict) or "error" in item:
+                    raise ValueError
+                card = {k: item[k] for k in ITEM_KEYS if k in item}
+                if card:
+                    result["itemInfo"] = card
+            else:
+                parser = expat.ParserCreate(namespace_separator="|")
+                roots: list[str] = []
+                encoding: list[str | None] = []
+
+                def record_root(name, attrs):
+                    if not roots:
+                        roots.append(name.rsplit("|", 1)[-1].lower())
+
+                def reject_doctype(*args):
+                    raise ValueError
+
+                parser.StartElementHandler = record_root
+                parser.StartDoctypeDeclHandler = reject_doctype
+                parser.XmlDeclHandler = lambda version, enc, standalone: (
+                    encoding.append(enc)
+                )
+                parser.Parse(body, True)
+                if roots not in (["metadata"], ["md_metadata"], ["mi_metadata"]):
+                    raise ValueError
+                codec = (
+                    "utf-16"
+                    if body.startswith((b"\xff\xfe", b"\xfe\xff"))
+                    else (next(iter(encoding), None) or "utf-8-sig")
+                )
+                result["authoredMetadata"] = body.removeprefix(b"\xef\xbb\xbf").decode(
+                    codec
+                )
+        except (
+            ValueError,
+            AttributeError,
+            LookupError,
+            RecursionError,
+            expat.ExpatError,
+        ) as exc:
+            raise MigrationError(
+                "Invalid published item information or metadata document.",
+                exit_code=EXIT_REMOTE_ERROR,
+            ) from exc
+    return result
+
+
+def published_layer(url: str, headers=None) -> tuple[dict, dict]:
+    match = re.fullmatch(
+        r"(.+/(?:FeatureServer|MapServer))/(\d+)", _safe_url(url), re.I
+    )
+    if not match:
+        raise MigrationError(
+            "Supply a published feature or map service layer URL.",
+            exit_code=EXIT_INPUT_ERROR,
+        )
+    service = read_json(match[1], params={"f": "json"}, headers=headers)
+    layer = read_json(url, params={"f": "json"}, headers=headers)
+    if (
+        not any(k in service for k in SERVICE_KEYS)
+        or type(layer.get("id")) is not int
+        or layer["id"] != int(match[2])
+        or not layer.get("name")
+        or not isinstance(layer.get("fields"), list)
+        or not layer["fields"]
+        or any(
+            not isinstance(f, dict) or not isinstance(f.get("name"), str)
+            for f in layer["fields"]
+        )
+    ):
+        raise MigrationError(
+            "Published service or layer metadata is incomplete.",
+            exit_code=EXIT_REMOTE_ERROR,
+        )
+    service.update(authored(match[1] + "/info", service.get("hasMetadata"), headers))
+    layer.update(authored(url, layer.get("hasMetadata"), headers))
+    return service, layer
+
+
+def description(service: dict, layer: dict) -> dict:
+    return {
+        "service": {k: service[k] for k in SERVICE_KEYS if k in service},
+        "layer": {k: layer[k] for k in LAYER_KEYS if k in layer},
+    }
+
+
+def _preserved(source: Any, target: Any) -> bool:
+    if isinstance(source, dict) and isinstance(target, dict):
+        return all(
+            _preserved(value, target[key])
+            if key in target
+            else value in (None, "", [], {})
+            for key, value in source.items()
+        )
+    if isinstance(source, list) and isinstance(target, list):
+        return len(source) == len(target) and all(
+            _preserved(a, b) for a, b in zip(source, target)
+        )
+    return (
+        type(source) is type(target)
+        and source == target
+        or (
+            type(source) in (float, int)
+            and type(target) in (float, int)
+            and source == target
+        )
+    )
+
+
+# Only these public schema property names may appear in a content-free receipt.
+_FIELD_PROPERTIES = frozenset(
+    "alias type sqlType length nullable editable required domain defaultValue "
+    "precision scale modelName description valueType".split()
+)
+
+
+def field_differences(source: list, target: list) -> dict[str, Any]:
+    """Pair exact names first, then unique case-insensitive matches for diagnosis."""
+
+    def group(fields):
+        groups = defaultdict(list)
+        invalid = 0
+        for field in fields:
+            if isinstance(field, dict) and isinstance(field.get("name"), str):
+                groups[field["name"].casefold()].append(field)
+            else:
+                invalid += 1
+        return groups, invalid
+
+    sources, invalid_source = group(source)
+    targets, invalid_target = group(target)
+    counts: Counter[str] = Counter()
+    properties: Counter[str] = Counter()
+    for name in sources.keys() | targets.keys():
+        left = sources.get(name, [])
+        right = targets.get(name, [])
+        source_names = Counter(field["name"] for field in left)
+        target_names = Counter(field["name"] for field in right)
+        exact = {n for n in source_names if source_names[n] == target_names[n] == 1}
+        exact_targets = {f["name"]: f for f in right if f["name"] in exact}
+        pairs = [(f, exact_targets[f["name"]]) for f in left if f["name"] in exact]
+        left = [f for f in left if f["name"] not in exact]
+        right = [f for f in right if f["name"] not in exact]
+        if len(left) == len(right) == 1:
+            pairs.append((left[0], right[0]))
+            counts["nameCase"] += 1
+        elif left and right:
+            counts["ambiguousSource"] += len(left)
+            counts["ambiguousTarget"] += len(right)
+        else:
+            counts["missingFromTarget"] += len(left)
+            counts["targetOnly"] += len(right)
+        for original, published in pairs:
+            for key, value in original.items():
+                if key != "name" and not _preserved({key: value}, published):
+                    properties[key if key in _FIELD_PROPERTIES else "other"] += 1
+    counts.update(invalidSource=invalid_source, invalidTarget=invalid_target)
+    return {
+        **{key: counts[key] for key in sorted(counts) if counts[key]},
+        "properties": dict(sorted(properties.items())),
+    }
+
+
+def metadata_gaps(source: dict, target: dict) -> list[str]:
+    gaps = []
+    for scope, properties in source.items():
+        for key, value in properties.items():
+            # Importing creates a new edit history. The sidecar records the publisher's revision.
+            if scope == "layer" and key == "editingInfo":
+                continue
+            actual = target[scope].get(key)
+            if key == "fields" and isinstance(actual, list):
+                by_name = {
+                    field.get("name"): field
+                    for field in actual
+                    if isinstance(field, dict)
+                }
+                same = all(
+                    isinstance(field, dict)
+                    and _preserved(field, by_name.get(field.get("name")))
+                    for field in value
+                )
+            elif scope == "layer" and key == "displayField" and value == "":
+                same = actual == ""
+            elif (
+                key == "authoredMetadata"
+                and isinstance(value, str)
+                and isinstance(actual, str)
+                and actual != value
+            ):
+                # XML declarations, attribute order and empty-element spelling may vary.
+                try:
+                    same = ElementTree.canonicalize(value) == ElementTree.canonicalize(
+                        actual
+                    )
+                except (ElementTree.ParseError, ValueError):
+                    same = False
+            else:
+                same = (
+                    _preserved(value, actual)
+                    if key in target[scope]
+                    else value in (None, "", [], {})
+                )
+            if not same:
+                gaps.append(f"{scope}.{key}")
+    return sorted(gaps)
+
+
+STYLE_PROPERTIES = ("drawingInfo", "popupInfo", "fields", "copyrightText")
+DISPLAY_PROPERTIES = ("displayField", "minScale", "maxScale", "defaultVisibility")
+AUTHORABLE = (*STYLE_PROPERTIES, *DISPLAY_PROPERTIES)
+SERVICE_AUTHORABLE = ("serviceDescription",)
+
+
+def field_updates(client, path, fields):
+    result = client.request("GET", path)
+    data = result.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("fields"), list):
+        return []
+    current = {
+        f["name"]: f
+        for f in data["fields"]
+        if isinstance(f, dict) and isinstance(f.get("name"), str)
+    }
+    folded = {name.casefold(): saved for name, saved in current.items()}
+    target_counts = Counter(name.casefold() for name in current)
+    source_counts = Counter(field["name"].casefold() for field in fields)
+    updates = []
+    for field in fields:
+        saved = current.get(field["name"])
+        if saved is None:
+            name = field["name"].casefold()
+            if target_counts[name] != 1 or source_counts[name] != 1:
+                continue
+            saved = folded[name]
+        values = {key: field.get(key, saved.get(key)) for key in ("alias", "domain")}
+        domain = values["domain"]
+        if domain is not None and (
+            not isinstance(domain, dict) or domain.get("type") != "codedValue"
+        ):
+            # Honua accepts coded-value domains. Other domain types stay in the
+            # publisher record and are reported on readback without blocking aliases.
+            values["domain"] = saved.get("domain")
+        if any(value != saved.get(key) for key, value in values.items()):
+            updates.append({"name": saved["name"], **values})
+    return updates
+
+
+def read_discovery(client, path):
+    try:
+        data = client.request("GET", path).get("data")
+    except MigrationError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def dedicated_storage_layer_id(discovery, service, layer_id):
+    # A verified FeatureServer index is local to its service. The layer authoring
+    # endpoints instead address storage IDs shared across the server.
+    impacts = discovery.get("affectedPublications")
+    if not isinstance(impacts, list) or not impacts:
+        return None
+    storage_ids: set[int] = set()
+    found = False
+    for row in impacts:
+        if (
+            not isinstance(row, dict)
+            or row.get("serviceName") != service
+            or not isinstance(row.get("identifier"), str)
+            or type(row.get("previewStorageLayerId")) is not int
+            or row["previewStorageLayerId"] < 0
+        ):
+            return None
+        storage_ids.add(row["previewStorageLayerId"])
+        if row["identifier"] == str(layer_id):
+            found = True
+    if found and len(storage_ids) == 1:
+        return next(iter(storage_ids))
+    return None
+
+
+def apply_service_description(client, path, discovery, value):
+    if (
+        not isinstance(value, str)
+        or not isinstance(discovery.get("etag"), str)
+        or not discovery["etag"]
+        or not isinstance(discovery.get("keywords"), list)
+        or not all(isinstance(word, str) for word in discovery["keywords"])
+        or not (discovery.get("title") is None or isinstance(discovery["title"], str))
+    ):
+        return
+    try:
+        client.request(
+            "PUT",
+            path,
+            payload={
+                "etag": discovery["etag"],
+                "title": discovery.get("title"),
+                "keywords": discovery["keywords"],
+                "description": value,
+            },
+        )
+    except MigrationError:
+        pass  # A concurrent edit or older endpoint leaves the public gap open.
+
+
+def apply_layer_metadata(client, service_path, layer_id, storage, layer, gaps):
+    if "layer.copyrightText" in gaps and isinstance(layer.get("copyrightText"), str):
+        try:
+            client.request(
+                "PUT",
+                f"{service_path}/layers/{layer_id}/metadata",
+                payload={"attribution": layer["copyrightText"]},
+            )
+        except MigrationError:
+            pass
+    if storage is None:
+        return
+    prefix = f"/api/v1/admin/metadata/layers/{storage}"
+    display = {
+        key: layer[key]
+        for key in DISPLAY_PROPERTIES
+        if f"layer.{key}" in gaps and layer.get(key) is not None
+    }
+    if display.get("displayField") == "":
+        display["suppressDisplayField"] = True
+    if display:
+        try:
+            client.request("PUT", prefix + "/display", payload=display)
+        except MigrationError:
+            pass  # Read back from the public layer even on older targets.
+    for name in STYLE_PROPERTIES:
+        if name == "copyrightText" or f"layer.{name}" not in gaps:
+            continue
+        try:
+            if name == "fields":
+                path = prefix + "/fields"
+                updates = field_updates(client, path, layer["fields"])
+                if updates:
+                    client.request("PUT", path, payload={"fields": updates})
+            elif isinstance(layer[name], dict) and layer[name]:
+                endpoint = "drawing-info" if name == "drawingInfo" else "popup-info"
+                client.request("PUT", f"{prefix}/{endpoint}", payload=layer[name])
+        except MigrationError:
+            # Older servers may lack an endpoint. Public readback determines fidelity.
+            continue
+
+
+def public_service_path(target: str, service: str, layer_id: int) -> str:
+    """Resolve the logical import identity to the server's canonical public REST name."""
+    base = _safe_url(target, protect_transport=True)
+    key = os.environ.get("HONUA_API_KEY")
+    headers = {"X-API-Key": key} if key else None
+    page = 1
+    seen = 0
+    while True:
+        try:
+            catalog = read_json(
+                f"{base}/api/v1/admin/services",
+                params={"q": service, "page": page, "pageSize": 100},
+                headers=headers,
+            )
+        except MigrationError:
+            if page != 1:
+                raise
+            # Older targets only publish a root route. Confirm its layer before binding.
+            root = read_json(
+                f"{base}/rest/services/{quote(service, safe='')}/FeatureServer/{layer_id}",
+                params={"f": "json"},
+                headers=headers,
+            )
+            if (
+                type(root.get("id")) is int
+                and root["id"] == layer_id
+                and isinstance(root.get("fields"), list)
+            ):
+                return service
+            break
+        data = catalog.get("data")
+        if not isinstance(data, dict) or not isinstance(
+            items := data.get("items"), list
+        ):
+            break
+        matches = [
+            item
+            for item in items
+            if isinstance(item, dict) and item.get("serviceName") == service
+        ]
+        if matches:
+            if len(matches) != 1:
+                break
+            item = matches[0]
+            name, folder = item.get("publicName", service), item.get("folderName")
+            if not isinstance(name, str) or not re.fullmatch(
+                r"[A-Za-z0-9_-]{1,64}", name
+            ):
+                break
+            if folder is None and not item.get("folderId"):
+                return name
+            if isinstance(folder, str) and re.fullmatch(
+                r"[A-Za-z][A-Za-z0-9_-]{0,63}", folder
+            ):
+                return f"{folder}/{name}"
+            break
+        seen += len(items)
+        if (
+            not items
+            or type(data.get("total")) is not int
+            or seen >= data["total"]
+            or data.get("page") != page
+        ):
+            break
+        page += 1
+    raise MigrationError(
+        "Could not resolve the published service path.", exit_code=EXIT_REMOTE_ERROR
+    )
+
+
+def review_publications(
+    bindings: dict,
+    target: str,
+    *,
+    apply: bool = False,
+    properties=AUTHORABLE,
+    service_properties=(),
+) -> tuple[dict, list[str]]:
+    layers = {}
+    gaps = set()
+    key = os.environ.get("HONUA_API_KEY")
+    service_counts = Counter(binding["serviceId"] for binding in bindings.values())
+    for url, binding in bindings.items():
+        entry: dict[str, Any] = {"binding": binding}
+        layers[url] = entry
+        try:
+            source = description(*published_layer(url))
+            entry.update(source)
+            service_id = quote(binding["serviceId"], safe="")
+            public_path = (
+                quote(binding["servicePath"], safe="/")
+                if "servicePath" in binding
+                else service_id
+            )
+            dest = f"{_safe_url(target, protect_transport=True)}/rest/services/{public_path}/FeatureServer/{binding['layerId']}"
+            published = description(
+                *published_layer(dest, {"X-API-Key": key} if key else None)
+            )
+            gaps_before = metadata_gaps(source, published)
+            layer_writes = [
+                f"layer.{name}" for name in properties if f"layer.{name}" in gaps_before
+            ]
+            write_description = (
+                "serviceDescription" in service_properties
+                and "service.serviceDescription" in gaps_before
+                and service_counts[binding["serviceId"]] == 1
+            )
+            if apply and key and (layer_writes or write_description):
+                client = GeoServicesClient(target, key, retries=0)
+                with client.session:
+                    client.session.trust_env = False
+                    service_path = f"/api/v1/admin/services/{service_id}"
+                    discovery_path = service_path + "/discovery"
+                    discovery = read_discovery(client, discovery_path)
+                    storage = dedicated_storage_layer_id(
+                        discovery, binding["serviceId"], binding["layerId"]
+                    )
+                    if write_description and storage is not None:
+                        apply_service_description(
+                            client,
+                            discovery_path,
+                            discovery,
+                            source["service"]["serviceDescription"],
+                        )
+                    if storage is not None and any(
+                        gap != "layer.copyrightText" for gap in layer_writes
+                    ):
+                        # Discovery on the service lists only that service's publications.
+                        # Check the resource too before changing its other presentations.
+                        resource = read_discovery(
+                            client, f"/api/v1/admin/metadata/layers/{storage}/discovery"
+                        )
+                        if (
+                            dedicated_storage_layer_id(
+                                resource, binding["serviceId"], binding["layerId"]
+                            )
+                            != storage
+                        ):
+                            storage = None
+                    apply_layer_metadata(
+                        client,
+                        service_path,
+                        binding["layerId"],
+                        storage,
+                        source["layer"],
+                        layer_writes,
+                    )
+                published = description(*published_layer(dest, {"X-API-Key": key}))
+            entry["gaps"] = metadata_gaps(source, published)
+            if (
+                "layer.fields" in entry["gaps"]
+                and isinstance(source["layer"].get("fields"), list)
+                and isinstance(published["layer"].get("fields"), list)
+            ):
+                entry["fieldDifferences"] = field_differences(
+                    source["layer"]["fields"], published["layer"]["fields"]
+                )
+            if entry["gaps"]:
+                entry["targetValues"] = {
+                    path: published[scope].get(name)
+                    for path in entry["gaps"]
+                    for scope, name in [path.split(".", 1)]
+                }
+        except MigrationError:
+            entry["gaps"] = [
+                "target.unavailable" if "layer" in entry else "source.unavailable"
+            ]
+        gaps.update(entry["gaps"])
+    return layers, sorted(gaps)

@@ -153,6 +153,25 @@ def _atomic_write_new(path: Path, data: str) -> None:
             pass
 
 
+def write_new_artifact(path: Path, data: str) -> None:
+    """Install a new review artifact without overwriting an existing file."""
+    try:
+        _atomic_write_new(path, data)
+    except FileExistsError as exc:
+        raise MigrationError("Output already exists.", exit_code=EXIT_INPUT_ERROR) from exc
+    except OSError as exc:
+        raise MigrationError("Could not write output.", exit_code=EXIT_INPUT_ERROR) from exc
+
+
+def completed_checkpoints(plan: Mapping[str, Any], path: Path) -> dict[str, dict[str, Any]]:
+    run = RunStore(path).load()
+    _bound(plan, run, run["config"])
+    checkpoints = _validated_checkpoints(_validated_actions(plan), run)
+    if run["outcome"] != "succeeded":
+        raise MigrationError("Complete or resume the import run first.", exit_code=EXIT_APPLY_REFUSED)
+    return checkpoints
+
+
 def _serialized(payload: Mapping[str, Any]) -> str:
     return json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 

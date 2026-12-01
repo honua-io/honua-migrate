@@ -72,8 +72,8 @@ describe("migration demo helpers", () => {
           return new Response(
             JSON.stringify({
               jobId: "job-123",
-              status: 0,
-              currentPhase: "Queued",
+              status: 6,
+              currentPhase: "CopyingAttachments",
               featuresProcessed: 0,
             }),
             { status: 200, headers: { "Content-Type": "application/json" } },
@@ -83,7 +83,7 @@ describe("migration demo helpers", () => {
         return new Response(
           JSON.stringify({
             jobId: "job-123",
-            status: "Completed",
+            status: 8,
             currentPhase: "Done",
             featuresProcessed: 42,
             estimatedTotalFeatures: 42,
