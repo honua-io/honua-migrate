@@ -1,0 +1,9 @@
+{
+  "name": "honua-format-readback",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "geotiff": "3.0.5",
+    "playwright-core": "1.64.1"
+  }
+}

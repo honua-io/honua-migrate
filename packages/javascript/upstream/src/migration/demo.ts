@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { type CodemodTarget, runEsriCompatCodemod } from "./codemod.js";
+import { invokeImportSdk } from "./import-sdk.js";
 import { trimTrailingSlashes } from "./path-utils.js";
 import {
   type LayerReconciliationOptions,
@@ -18,12 +19,15 @@ const IMPORT_STATUS_BY_ENUM_VALUE = new Map<number, string>([
   [3, "CreatingTable"],
   [4, "InsertingFeatures"],
   [5, "Publishing"],
-  [6, "Completed"],
-  [7, "Failed"],
-  [8, "Cancelled"],
+  [6, "CopyingAttachments"],
+  [7, "Validating"],
+  [8, "Completed"],
+  [9, "NeedsReview"],
+  [10, "Failed"],
+  [11, "Cancelled"],
 ]);
 
-const TERMINAL_IMPORT_STATUSES = new Set(["Completed", "Failed", "Cancelled"]);
+const TERMINAL_IMPORT_STATUSES = new Set(["Completed", "NeedsReview", "Failed", "Cancelled"]);
 const KNOWN_IMPORT_STATUSES = new Set(IMPORT_STATUS_BY_ENUM_VALUE.values());
 const DEFAULT_IMPORT_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_IMPORT_POLL_INTERVAL_MS = 2_000;
@@ -51,6 +55,7 @@ export interface GeoservicesImportStageOptions {
   autoPublish?: boolean;
   timeoutMs?: number;
   pollIntervalMs?: number;
+  /** Overrides the default .NET Admin SDK transport for callers that supply their own HTTP client. */
   fetchFn?: typeof fetch;
 }
 
@@ -157,7 +162,6 @@ export async function runMigrationDemo(options: MigrationDemoOptions): Promise<M
 export async function runGeoservicesImportJob(
   options: GeoservicesImportStageOptions,
 ): Promise<GeoservicesImportJobReport> {
-  const fetchFn = options.fetchFn ?? fetch.bind(globalThis);
   const pollIntervalMs =
     typeof options.pollIntervalMs === "number" && Number.isFinite(options.pollIntervalMs)
       ? Math.max(100, Math.trunc(options.pollIntervalMs))
@@ -168,7 +172,6 @@ export async function runGeoservicesImportJob(
       : DEFAULT_IMPORT_TIMEOUT_MS;
 
   const importApiBase = `${normalizeBaseUrl(options.adminBaseUrl)}/api/v1/admin/import/geoservices`;
-  const startUrl = `${importApiBase}/start`;
 
   const startPayload: Record<string, unknown> = {
     serviceUrl: options.sourceServiceUrl,
@@ -199,14 +202,20 @@ export async function runGeoservicesImportJob(
     startPayload.maxRetries = Math.max(0, Math.trunc(options.maxRetries));
   }
 
-  const startResponse = await fetchJson(fetchFn, startUrl, {
-    method: "POST",
-    headers: buildJsonHeaders(options.adminApiKey),
-    body: JSON.stringify(startPayload),
-  });
+  const startResponse = options.fetchFn
+    ? await fetchJson(options.fetchFn, `${importApiBase}/start`, {
+        method: "POST",
+        headers: buildJsonHeaders(options.adminApiKey),
+        body: JSON.stringify(startPayload),
+      })
+    : await invokeImportSdk("start", options, startPayload, timeoutMs);
   const startRecord = asRecord(startResponse, "Import start response");
   const jobId = readSafeJobId(startRecord);
-  const statusUrl = resolveJobStatusUrl(importApiBase, readOptionalString(startRecord, "statusUrl"), jobId);
+  const statusUrl = resolveJobStatusUrl(
+    importApiBase,
+    options.fetchFn ? readOptionalString(startRecord, "statusUrl") : undefined,
+    jobId,
+  );
 
   const deadline = Date.now() + timeoutMs;
   let pollCount = 0;
@@ -214,10 +223,12 @@ export async function runGeoservicesImportJob(
 
   for (;;) {
     pollCount += 1;
-    const progressResponse = await fetchJson(fetchFn, statusUrl, {
-      method: "GET",
-      headers: buildJsonHeaders(options.adminApiKey),
-    });
+    const progressResponse = options.fetchFn
+      ? await fetchJson(options.fetchFn, statusUrl, {
+          method: "GET",
+          headers: buildJsonHeaders(options.adminApiKey),
+        })
+      : await invokeImportSdk("status", options, { jobId }, Math.max(1, deadline - Date.now()));
     const progressRecord = asRecord(progressResponse, "Import progress response");
     latestProgress = progressRecord;
 

@@ -1,0 +1,12 @@
+# The release image contains the server binary. The volume initializer needs sh and chown.
+services:
+  storage-init:
+    image: redis:7.4-alpine
+  honua:
+    # The workflow probes /healthz/ready from the host.
+    healthcheck:
+      disable: true
+
+volumes:
+  honua_storage:
+    name: "${COMPOSE_PROJECT_NAME}_honua_storage"

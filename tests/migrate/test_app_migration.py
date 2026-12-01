@@ -1,0 +1,761 @@
+"""Exercise app discovery, write acknowledgement, and target-to-code bindings."""
+
+import json
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from honua_migrate import app_plan, app_run, app_verify, published_metadata
+from honua_migrate.cli import main
+from honua_migrate.contracts import (
+    EXIT_APPLY_REFUSED,
+    EXIT_INPUT_ERROR,
+    EXIT_PARTIAL,
+    EXIT_UNAVAILABLE,
+    EXIT_VALIDATION_ERROR,
+)
+
+ROOT = "https://source.example/rest/services/roads/FeatureServer"
+TARGET = "https://honua.example"
+JOB = "b28a7381-0ea9-4992-9784-667dc23f9b23"
+
+
+def test_portal_graph_and_catalog(tmp_path, monkeypatch):
+    first, second = "a" * 32, "b" * 32
+    (tmp_path / "index.html").write_text(f'<arcgis-map item-id="{first}"></arcgis-map>')
+    (tmp_path / "app.js").write_text(
+        f'const mapItemId = dark ? "{second}" : "{first}";'
+    )
+    data = {
+        f"content/items/{first}": {"type": "Web Map"},
+        f"content/items/{first}/data": {
+            "baseMap": {"baseMapLayers": [{"url": ROOT + "/99"}]},
+            "layers": [{"itemId": second}, {"url": ROOT + "/4"}],
+        },
+        f"content/items/{second}": {"type": "Web Map"},
+        f"content/items/{second}/data": {"itemId": first, "url": ROOT},
+        ROOT + "/4": {"extent": {"spatialReference": {"wkid": 2926}}},
+        ROOT: {
+            "spatialReference": {"wkid": 4326},
+            "layers": [
+                {"id": 4, "geometryType": "esriGeometryPoint"},
+                {"id": 2, "type": "Raster Layer"},
+            ],
+        },
+    }
+    read = []
+
+    def get_json(self, url):
+        read.append(url)
+        return data[url]
+
+    monkeypatch.setattr(app_plan.PortalClient, "get_json", get_json)
+    plan = app_plan.create_plan(str(tmp_path), TARGET, "honua", None, None)
+    inventory, imported = plan["actions"]
+    assert sorted(read) == sorted(data)
+    assert any("basemap" in h for h in inventory["holds"])
+    assert inventory["items"] == [first, second]
+    assert inventory["mode"] == "honua-compat"
+    assert any("non-feature" in h for h in inventory["holds"])
+    assert imported["source"] == ROOT + "/4"
+    assert imported["request"]["overwriteExisting"] is False
+    assert imported["request"]["targetSrid"] == 2926
+
+
+def test_map_viewer_layer_links_resolve_on_original_portal(tmp_path, monkeypatch):
+    first, second, webmap = "a" * 32, "b" * 32, "c" * 32
+    origin = "https://city.example/portal"
+    viewer = f"{origin}/apps/mapviewer/index.html"
+    url = f"{viewer}?layers={first},{second}&layers={first}&webmap={webmap}"
+    docs = {
+        f"content/items/{webmap}": {"type": "Web Map"},
+        f"content/items/{webmap}/data": {},
+        f"content/items/{first}": {"type": "Feature Service", "url": ROOT + "/4"},
+        f"content/items/{second}": {"type": "Feature Service", "url": ROOT + "/6"},
+        ROOT + "/4": {
+            "type": "Feature Layer",
+            "geometryType": "esriGeometryPoint",
+            "spatialReference": {"wkid": 4326},
+        },
+        ROOT + "/6": {
+            "type": "Feature Layer",
+            "geometryType": "esriGeometryPoint",
+            "spatialReference": {"wkid": 3857},
+        },
+    }
+    seen = []
+
+    def get_json(self, path):
+        assert self.portal_url.rstrip("/") == origin
+        seen.append(path)
+        return docs[path]
+
+    monkeypatch.setattr(app_plan.PortalClient, "get_json", get_json)
+    assert (
+        main(["app", url, "--target", TARGET, "--output", str(tmp_path / "review")])
+        == 0
+    )
+    inventory, *imports = json.loads((tmp_path / "review" / "plan.json").read_text())[
+        "actions"
+    ]
+    assert inventory["items"] == [first, second, webmap]
+    assert sorted(seen) == sorted(docs)
+    assert [action["source"] for action in imports] == [ROOT + "/4", ROOT + "/6"]
+
+
+@pytest.mark.parametrize("layers", ["", "bad", "a" * 32 + ",bad"])
+def test_map_viewer_invalid_layer_is_not_omitted(tmp_path, layers):
+    url = "https://city.example/apps/mapviewer/index.html?layers=" + layers
+    assert (
+        main(["app", url, "--target", TARGET, "--output", str(tmp_path / "review")])
+        != 0
+    )
+    assert not (tmp_path / "review" / "plan.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("reference", "srid"),
+    [
+        ({"wkid": 102100, "latestWkid": 3857}, 3857),
+        ({"wkid": 102100}, 3857),
+        ({"wkid": 2926}, 2926),
+        ({"wkt": "LOCAL_CS[...]"}, None),
+        ({"wkid": 102999}, None),
+        ({"wkid": True}, None),
+        ({}, None),
+    ],
+)
+def test_direct_import_uses_reviewed_published_crs(monkeypatch, reference, srid):
+    monkeypatch.setattr(
+        app_plan.PortalClient,
+        "get_json",
+        lambda *_: {
+            "type": "Feature Layer",
+            "geometryType": "esriGeometryPoint",
+            "sourceSpatialReference": {"wkid": 4269},
+            "extent": {"spatialReference": reference},
+        },
+    )
+    inventory, action = app_plan.create_plan(
+        ROOT + "/0", TARGET, "honua-native", None, None
+    )["actions"]
+    request = app_run.checked_import(action)
+    if srid is None:
+        assert "targetSrid" not in request
+        assert any("coordinate system" in hold for hold in inventory["holds"])
+    else:
+        assert request["targetSrid"] == srid
+
+
+@pytest.mark.parametrize("invalid", [True, 2926.0, "2926", -1, 102999, None])
+def test_import_rejects_malformed_reviewed_crs(invalid):
+    action = app_plan.layer_action(TARGET, ROOT, 0)
+    action["request"]["targetSrid"] = invalid
+    with pytest.raises(app_run.MigrationError):
+        app_run.checked_import(action)
+
+
+def test_webmap_constructor_with_portal_item(tmp_path):
+    item = "c" * 32
+    (tmp_path / "main.js").write_text(
+        f'new WebMap({{ portalItem: {{ id: "{item}" }} }});'
+    )
+    _, items, services = app_plan.source_inventory(tmp_path)
+    assert items == {item}
+    assert not services
+
+
+def test_source_inventory_normalizes_trailing_slashes_without_matching_operations(
+    tmp_path,
+):
+    root = ROOT.replace("FeatureServer", "MapServer")
+    urls = [root + "/21/", root + "/21", ROOT + "/", root + "/8/query"]
+    (tmp_path / "index.html").write_text(
+        "<script>const layers = " + json.dumps(urls) + ";</script>"
+    )
+    _, _, services = app_plan.source_inventory(tmp_path)
+    assert services == {root + "/21", ROOT}
+
+
+def test_discover_literal_layer_query_in_data_source_config(tmp_path):
+    map_root = ROOT.replace("FeatureServer", "MapServer")
+    (tmp_path / "sources.js").write_text(
+        f"""export default [
+          {{url: '{ROOT}/1/query', options: {{params: {{f: 'geojson'}}}}}},
+          {{"url": "{ROOT}/2/query/"}},
+          {{url: '{ROOT}/3/query?where=filtered'}},
+          {{url: '{ROOT}/4/applyEdits'}},
+          {{"api-url": '{ROOT}/5/query'}},
+          {{"host.url": '{ROOT}/6/query'}},
+          {{'url': '{map_root}/7/query'}},
+          {{url: '{ROOT}/query'}},
+        ];"""
+    )
+    _, _, services = app_plan.source_inventory(tmp_path)
+    assert services == {ROOT + "/1", ROOT + "/2", map_root + "/7"}
+
+
+def test_direct_table_is_reported_without_an_import(monkeypatch):
+    monkeypatch.setattr(
+        app_plan.PortalClient, "get_json", lambda *args: {"type": "Table"}
+    )
+    plan = app_plan.create_plan(ROOT + "/2", TARGET, "honua-native", None, None)
+    (inventory,) = plan["actions"]
+    assert any(
+        "non-feature" in hold and ROOT + "/2" in hold for hold in inventory["holds"]
+    )
+
+
+@pytest.mark.parametrize("change", ["none", "source", "mode", "target", "digest"])
+def test_public_app_requires_matching_reviewed_plan_before_apply(tmp_path, change):
+    source = tmp_path / "source"
+    source.mkdir()
+    entry = source / "app.js"
+    entry.write_text("export const version = 1;")
+    work = tmp_path / "discovery"
+    assert main(["app", str(source), "--target", TARGET, "--output", str(work)]) == 0
+    review = work / "plan.json"
+    output = tmp_path / "run"
+    if change == "source":
+        entry.write_text("export const version = 2;")
+    if change == "digest":
+        plan = json.loads(review.read_text())
+        plan["actions"][0]["holds"].append("tampered")
+        review.write_text(json.dumps(plan))
+    args = [
+        "app",
+        str(source),
+        "--target",
+        TARGET if change != "target" else "https://different.example",
+        "--mode",
+        "honua-compat" if change == "mode" else "honua-native",
+        "--output",
+        str(output),
+        "--reviewed-plan",
+        str(review),
+    ]
+    if change == "none":
+        assert main(args) == 0
+        assert json.loads((output / "plan.json").read_text()) == json.loads(
+            review.read_text()
+        )
+    else:
+        assert main([*args, "--yes"]) == EXIT_VALIDATION_ERROR
+        assert not output.exists()
+
+
+def test_missing_sdk_stops_before_submitting(tmp_path, monkeypatch, sdk_call):
+    source, work = tmp_path / "source", tmp_path / "work"
+    source.mkdir()
+    (source / "app.js").write_text(f'const layer = "{ROOT}/7";\n')
+    monkeypatch.setattr(
+        app_plan.PortalClient,
+        "get_json",
+        lambda *_: {"type": "Feature Layer", "geometryType": "esriGeometryPoint"},
+    )
+    monkeypatch.setattr(
+        app_run.shutil,
+        "which",
+        lambda name: "js-engine" if name == "honua-js-migrate" else None,
+    )
+    assert (
+        main(["app", str(source), "--target", TARGET, "--output", str(work), "--yes"])
+        == EXIT_UNAVAILABLE
+    )
+    assert (work / "plan.json").is_file()
+    assert not (work / "run.json").exists()
+    sdk_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("wrong_identity", "lost_alias"), [(True, False), (False, False), (False, True)]
+)
+def test_reviewed_run_supplies_published_identity(
+    tmp_path, monkeypatch, wrong_identity, lost_alias
+):
+    monkeypatch.setattr(
+        app_plan.PortalClient,
+        "get_json",
+        lambda *args: {
+            "type": "Feature Layer",
+            "geometryType": "esriGeometryPoint",
+            "extent": {"spatialReference": {"wkid": 2926}},
+        },
+    )
+    source, work = tmp_path / "source", tmp_path / "work"
+    source.mkdir()
+    entry = source / "app.js"
+    entry.write_text(f'const layer = "{ROOT}/7";\n')
+    assert main(["app", str(source), "--target", TARGET, "--output", str(work)]) == 0
+    plan_path, run = work / "plan.json", work / "run.json"
+    plan = json.loads(plan_path.read_text())
+    request = plan["actions"][1]["request"]
+    assert (
+        main(["apply", "run", str(plan_path), "--output", str(run)])
+        == EXIT_APPLY_REFUSED
+    )
+    assert not run.exists()
+    submitted = []
+
+    def start(payload):
+        submitted.append(payload)
+        return {"jobId": JOB}
+
+    status = {
+        "jobId": JOB,
+        "sourceLayerId": 8 if wrong_identity else 7,
+        "sourceServiceUrl": ROOT,
+        "publishedLayerId": 96,
+        "serviceName": request["serviceName"],
+        "tableName": request["tableName"],
+    }
+    client = SimpleNamespace(
+        start=start,
+        wait_for_terminal=lambda *a, **kw: {
+            "status": status,
+            "fidelityVerified": True,
+            "outcome": "completed",
+        },
+    )
+    monkeypatch.setattr(app_run.AppImportClient, "from_options", lambda *a: client)
+    monkeypatch.setattr(app_run, "preflight_target", lambda _: {"ready": True})
+    assert main(["apply", "run", str(plan_path), "--output", str(run), "--yes"]) == 0
+    assert submitted == [request]
+    monkeypatch.setattr(app_run.shutil, "which", lambda _: "fake-engine")
+    received = []
+
+    def preview(cmd, **kwargs):
+        received.append(json.loads(kwargs["input"]))
+        return SimpleNamespace(
+            returncode=0, stdout=json.dumps({"patch": "preview", "holds": []})
+        )
+
+    monkeypatch.setattr(app_run.subprocess, "run", preview)
+
+    monkeypatch.setattr(
+        published_metadata,
+        "read_json",
+        lambda *a, **kw: {
+            "data": {
+                "items": [
+                    {
+                        "serviceName": request["serviceName"],
+                        "folderName": "Public",
+                        "publicName": "roads",
+                    }
+                ]
+            }
+        },
+    )
+
+    def published(url, headers=None):
+        assert (
+            url == ROOT + "/7"
+            or url == TARGET + "/rest/services/Public/roads/FeatureServer/96"
+        )
+        alias = "Road" if url.startswith(ROOT) or not lost_alias else "name"
+        return {"serviceDescription": "Roads"}, {
+            "fields": [{"name": "name", "alias": alias}]
+        }
+
+    monkeypatch.setattr(published_metadata, "published_layer", published)
+    patch = work / "app.patch"
+    args = [
+        "code",
+        "migrate",
+        str(plan_path),
+        str(run),
+        "--source",
+        str(source),
+        "--output",
+        str(patch),
+    ]
+    if wrong_identity:
+        assert main(args) == EXIT_PARTIAL
+        assert not received and not patch.exists()
+        failed = tmp_path / "failed"
+        assert (
+            main(
+                [
+                    "app",
+                    str(source),
+                    "--target",
+                    TARGET,
+                    "--output",
+                    str(failed),
+                    "--yes",
+                ]
+            )
+            == EXIT_PARTIAL
+        )
+        timings = json.loads((failed / "app-timings.json").read_text())
+        assert set(timings) == {"source", "discovery", "submitImports", "verifyImports"}
+        assert all(seconds >= 0 for seconds in timings.values())
+    else:
+        assert main(args) == EXIT_PARTIAL
+        assert received[0]["bindings"] == {
+            ROOT + "/7": {
+                "layerId": 96,
+                "serviceId": request["serviceName"],
+                "servicePath": "Public/roads",
+            }
+        }
+        assert patch.read_text() == "preview"
+
+        def verify(checkout, patch_file, script, request, seconds):
+            assert (checkout / "app.js").read_text() == entry.read_text()
+            assert patch_file.read_text() == "preview" and script == "proof"
+            return dict.fromkeys(("patch", "install", "build", "browser"), "passed"), []
+
+        monkeypatch.setattr(app_run, "verify_checkout", verify)
+        args[-1] = str(work / "verified.patch")
+        assert main([*args, "--browser-script", "proof"]) == (
+            EXIT_PARTIAL if lost_alias else 0
+        )
+        receipt = json.loads((work / "verified-verification.json").read_text())
+        assert {"verifyImports", "codemod", "publishedMetadata"} <= receipt[
+            "timingsSeconds"
+        ].keys()
+        assert receipt["bindings"] == received[0]["bindings"]
+        assert bool(receipt["holds"]) == lost_alias
+        assert receipt["metadataGaps"] == (["layer.fields"] if lost_alias else [])
+        evidence = json.loads((work / "verified-published-metadata.json").read_text())
+        assert evidence["layers"][ROOT + "/7"]["layer"]["fields"][0]["alias"] == "Road"
+        entry.write_text("changed\n")
+        args[-1] = str(work / "changed.patch")
+        assert main(args) == EXIT_INPUT_ERROR
+        assert len(received) == 2
+    assert submitted == [request] * (2 if wrong_identity else 1)
+
+
+@pytest.mark.parametrize("failure", [None, "ci", "build", "proof"])
+def test_verification_runs_stages_in_order_and_stops_on_failure(
+    tmp_path, monkeypatch, failure
+):
+    patch = tmp_path / "app.patch"
+    patch.write_text("patch")
+    (tmp_path / "package.json").write_text(
+        json.dumps({"scripts": {"build": "vite build", "proof": "node proof.js"}})
+    )
+    monkeypatch.setenv("HONUA_ADMIN_PASSWORD", "test-secret")
+    calls = []
+
+    def run(command, **options):
+        assert options["cwd"] == tmp_path and options["check"]
+        env = options["env"]
+        assert env["HONUA_MIGRATION_TARGET"] == TARGET
+        assert json.loads(env["HONUA_MIGRATION_BINDINGS"]) == {"source": 2}
+        assert "HONUA_ADMIN_PASSWORD" not in env
+        if command[0] == "git":
+            name = "patch"
+        else:
+            assert "--ignore-scripts" in command
+            name = command[-1] if "run" in command else command[1]
+        calls.append(name)
+        if name == failure:
+            raise subprocess.CalledProcessError(3, command)
+
+    monkeypatch.setattr(app_verify.subprocess, "run", run)
+    seconds = {}
+    stages, holds = app_verify.verify_checkout(
+        tmp_path,
+        patch,
+        "proof",
+        {"target": TARGET, "mode": "honua-native", "bindings": {"source": 2}},
+        seconds,
+    )
+    commands = ["patch", "install", "ci", "build", "proof"]
+    assert calls == (
+        commands if failure is None else commands[: commands.index(failure) + 1]
+    )
+    expected = dict.fromkeys(stages, "passed")
+    if failure:
+        stage = {"ci": "install", "build": "build", "proof": "browser"}[failure]
+        expected[stage] = "failed"
+        for later in list(stages)[list(stages).index(stage) + 1 :]:
+            expected[later] = "pending"
+        assert holds and stage in holds[0] and "exit 3" in holds[0]
+    else:
+        assert holds == []
+    assert stages == expected
+    keys = {
+        "patch": "patch",
+        "install": "resolveDependencies",
+        "ci": "installDependencies",
+        "build": "build",
+        "proof": "browser",
+    }
+    assert list(seconds) == [keys[call] for call in calls]
+    assert all(value >= 0 for value in seconds.values())
+
+
+def test_skill_and_content_outputs_are_no_clobber(tmp_path):
+    output = tmp_path / "migrate.md"
+    assert main(["skill", "export", "migrate", "--output", str(output)]) == 0
+    body = output.read_text()
+    assert "name: migrate" in body and "code migrate" in body
+    assert (
+        main(["skill", "export", "migrate", "--output", str(output)])
+        == EXIT_INPUT_ERROR
+    )
+    assert (
+        main(
+            [
+                "content",
+                "convert",
+                str(output),
+                "--format",
+                "cog",
+                "--output",
+                str(output),
+            ]
+        )
+        == 2
+    )
+    assert output.read_text() == body
+
+
+def test_remote_checkout_discovery_binds_files_across_extractions(
+    tmp_path, monkeypatch
+):
+    from io import BytesIO
+    from zipfile import ZipFile
+    from honua_migrate import app_source
+
+    def archive(contents):
+        data = BytesIO()
+        with ZipFile(data, "w") as bundle:
+            bundle.writestr("repo-commit/apps/demo/main.js", contents)
+            bundle.writestr("repo-commit/apps/other/main.js", "not selected")
+        return data.getvalue()
+
+    body = archive("export const version = 1;")
+    url = "https://github.com/owner/repo/tree/commit/apps/demo"
+
+    def fetch(url, *, limit):
+        assert url == "https://codeload.github.com/owner/repo/zip/commit"
+        return body
+
+    monkeypatch.setattr(app_source, "read_body", fetch)
+    outputs = [tmp_path / name for name in ("first", "second", "changed")]
+
+    def discover(out, *args):
+        return main(["app", url, "--target", TARGET, "--output", str(out), *args])
+
+    assert discover(outputs[0]) == 0
+    review = ["--reviewed-plan", str(outputs[0] / "plan.json")]
+    assert discover(outputs[1], *review) == 0
+    body = archive("export const version = 2;")
+    assert discover(outputs[2], *review) == EXIT_VALIDATION_ERROR
+
+
+def test_deployed_html_requires_checkout_for_local_assets(tmp_path, monkeypatch):
+    from honua_migrate import app_source
+    from pathlib import Path
+    import typer
+
+    url = "https://apps.example/view?id=parks"
+    body = b'<html><script src="./map.js"></script></html>'
+    monkeypatch.setattr(app_source, "read_body", lambda *args, **kwargs: body)
+    with (
+        pytest.raises(typer.BadParameter, match="source checkout"),
+        app_source.resolved_app(url, None),
+    ):
+        pytest.fail("missing dependencies should have held the conversion")
+
+    body = b'<html><script src="https://static.example/map.js"></script></html>'
+    with app_source.resolved_app(url, None) as (name, _):
+        checkout = Path(name)
+        assert (checkout / "index.html").read_bytes() == body
+        assert "build" in json.loads((checkout / "package.json").read_text())["scripts"]
+    assert not checkout.exists()
+
+
+def test_paired_probe_requires_matching_observations_and_verified_target_reads(
+    tmp_path,
+):
+    evidence = tmp_path / "observation.json"
+    baseline = "a" * 64
+
+    def check(digest, reads):
+        evidence.write_text(
+            json.dumps({"behaviorDigest": digest, "verifiedQueries": reads})
+        )
+        return app_verify.compare_observations(baseline, evidence)
+
+    assert app_verify.compare_observations(None, evidence)[1]
+    assert app_verify.compare_observations(baseline, evidence)[1]
+    for digest, reads in [
+        (baseline, 0),
+        (baseline, True),
+        ("invalid", 2),
+        ("b" * 64, 1),
+    ]:
+        assert check(digest, reads)[1]
+    assert check(baseline, 2) == ({"status": "passed", "verifiedQueries": 2}, [])
+    evidence.write_text(" " * 4097)
+    assert app_verify.compare_observations(baseline, evidence)[1]
+
+
+def test_external_probe_runs_in_app_without_modifying_its_manifest(
+    tmp_path, monkeypatch
+):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    package = '{"scripts":{"build":"vite build"}}'
+    (checkout / "package.json").write_text(package)
+    probe = tmp_path / "probe.mjs"
+    calls = []
+
+    def run(argv, *, cwd, **options):
+        assert cwd == checkout
+        calls.append(argv)
+
+    monkeypatch.setattr(app_verify.subprocess, "run", run)
+    stages, holds = app_verify.verify_checkout(
+        checkout,
+        None,
+        probe,
+        {"target": TARGET, "mode": "honua-native", "bindings": {}},
+        {},
+        installed=True,
+    )
+    assert calls[-1] == ("node", str(probe))
+    assert stages["browser"] == "passed" and not holds
+    assert (checkout / "package.json").read_text() == package
+
+
+@pytest.mark.parametrize(
+    ("ranges", "queries", "bound", "passes"),
+    [
+        ({}, 1, True, False),
+        ({"public/grid.tif": 1}, 1, True, False),
+        ({"public/grid.tif": True}, 1, True, False),
+        ({"public/other.tif": 3}, 1, True, False),
+        ({"public/grid.tif": 2, "extra": 3}, 1, True, False),
+        ({"public/grid.tif": 3}, 0, True, False),
+        ({"public/grid.tif": 3}, 0, False, True),
+        ({"public/grid.tif": 3}, 1, True, True),
+    ],
+)
+def test_reviewed_cog_evidence(tmp_path, ranges, queries, bound, passes):
+    evidence = tmp_path / "observation.json"
+    baseline = "a" * 64
+    evidence.write_text(
+        json.dumps(
+            dict(
+                behaviorDigest=baseline,
+                verifiedQueries=queries,
+                verifiedAssetRanges=ranges,
+            )
+        )
+    )
+    request = {
+        "cogAssets": ["public/grid.tif"],
+        "bindings": {"source": {}} if bound else {},
+    }
+    result, gaps = app_verify.compare_observations(baseline, evidence, request)
+    assert (result["status"] == "passed") == passes
+    if passes:
+        assert not gaps and result["verifiedRangeOffsets"] == 3
+
+
+def test_cog_inventory_binds_only_reviewed_self_contained_assets(tmp_path):
+    import hashlib
+
+    import typer
+
+    public = tmp_path / "public"
+    public.mkdir()
+    asset = public / "grid.tif"
+    asset.write_bytes(b"source")
+    selected = ["public/grid.tif"]
+    before = app_plan.raster_inventory(tmp_path, selected)
+    assert before == {selected[0]: hashlib.sha256(b"source").hexdigest()}
+    (public / "unrelated.tif").write_bytes(b"other")
+    assert app_plan.raster_inventory(tmp_path, selected) == before
+    asset.write_bytes(b"changed")
+    assert app_plan.raster_inventory(tmp_path, selected) != before
+    (public / "link.tif").symlink_to(asset)
+    for name in (
+        "public/link.tif",
+        "public/../public/grid.tif",
+        str(asset),
+        "public/dist/grid.tif",
+    ):
+        with pytest.raises(typer.BadParameter):
+            app_plan.raster_inventory(tmp_path, [name])
+    (public / "grid.tif.aux.xml").touch()
+    with pytest.raises(typer.BadParameter):
+        app_plan.raster_inventory(tmp_path, selected)
+
+
+def test_embed_reuses_binding_and_preserves_overlay_configuration(monkeypatch):
+    from honua_migrate import app_source, embedded_map
+
+    page = "https://city.example/parks"
+    webmap = "https://city.maps.arcgis.com/apps/Embed/index.html?webmap=" + "a" * 32
+    item = "https://city.maps.arcgis.com/sharing/rest/content/items/" + "a" * 32
+    meta = {"type": "Web Map", "title": "City parks", "extent": [[-1, -1], [1, 1]]}
+    symbol = {
+        "type": "esriSMS",
+        "style": "esriSMSCircle",
+        "size": 6,
+        "color": [12, 34, 56, 255],
+        "outline": {
+            "type": "esriSLS",
+            "style": "esriSLSSolid",
+            "width": 1,
+            "color": [0, 0, 0, 255],
+        },
+    }
+
+    def layer(title, where):
+        return {
+            "title": title,
+            "layerType": "ArcGISFeatureLayer",
+            "url": ROOT + "/0",
+            "layerDefinition": {
+                "definitionExpression": where,
+                "drawingInfo": {"renderer": {"type": "simple", "symbol": symbol}},
+            },
+            "popupInfo": {
+                "title": "{Name}",
+                "fieldInfos": [
+                    {"fieldName": "Address", "label": "Site"},
+                    {"fieldName": "Internal", "visible": False},
+                ],
+            },
+        }
+
+    body = f'<html><iframe src="{webmap}"></iframe></html>'
+    layers = [layer("Public", "kind=1"), layer("Private", "kind=2")]
+    monkeypatch.setattr(app_source, "read_body", lambda *a, **kw: body.encode())
+    monkeypatch.setattr(
+        embedded_map,
+        "read_json",
+        lambda url, **kw: meta if url == item else {"operationalLayers": layers},
+    )
+    with app_source.resolved_app(page, None) as (name, checkout):
+        assert name == item
+        html = (checkout / "index.html").read_text()
+        cfg = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])
+        assert len({layer["source"] for layer in cfg["layers"]}) == 1
+        assert [layer["where"] for layer in cfg["layers"]] == ["kind=1", "kind=2"]
+        assert cfg["layers"][0]["fields"] == [["Address", "Site"]]
+    assert not checkout.exists()
+    for url, native in ((webmap, False), (webmap + "&token=private", True)):
+        with app_source.resolved_app(url, None, native=native) as resolved:
+            assert resolved == (item, None)
+    symbol["style"] = "esriSMSSquare"
+    with app_source.resolved_app(page, None) as resolved:
+        assert resolved == (item, None)
+    body += f'<iframe src="{webmap.replace("a" * 32, "b" * 32)}"></iframe>'
+    import typer
+
+    with (
+        pytest.raises(typer.BadParameter, match="Multiple embedded"),
+        app_source.resolved_app(page, None),
+    ):
+        pytest.fail("ambiguous page was converted")

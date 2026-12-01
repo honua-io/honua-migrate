@@ -1,0 +1,146 @@
+# Qualifying app migrations against deployed open data
+
+The routine app test runs City Count, a Honua-authored app, against the City of Los Angeles Bureau of Engineering’s deployed City Boundary layer (CC BY 4.0). Run it in native mode to check conversion of an ArcGIS REST count helper into a Honua JS SDK gRPC-Web query. Compatibility mode exercises an ArcGIS FeatureLayer count through Honua’s GeoServices REST endpoint. Both runs compare the browser interaction and read the published metadata back from Honua. [City Boundary dataset](https://geohub.lacity.org/datasets/lahub::city-boundary/about)
+
+The independent GeoParquet checks also cover the City of Ottawa’s hosted 2022–2026 ward boundaries. Contains information licensed under the Open Government Licence – City of Ottawa. The checks use the deployed services in temporary directories. Adding a third-party app requires separately reviewing the reuse terms for its code, assets and each dataset. [Ottawa wards item](https://www.arcgis.com/home/item.html?id=8973061e1b0c4cd09b4495088c04c310) · [Ottawa open data licence](https://ottawa.ca/en/city-hall/open-transparent-and-accountable-government/open-data/open-data-licence-version-20)
+
+## Run deployed municipal apps
+
+Give the runner a case name. It tries the public city page first and records the entry point that discovered the reviewed service. Cambridge, Philadelphia and Seattle require a disposable Honua deployment for the service import. Raleigh requires GDAL with Parquet support for the catalog snapshot. Pass `--output` to save a content-free summary.
+
+When the published field schema differs, the summary counts case changes in field names, missing or additional fields, ambiguous matches and differences in schema properties. The metadata verdict checks exact field names. Field names and values stay in scratch.
+
+```sh
+python tests/real_apps/municipal.py cambridge-gardens --compose ../honua-server/docker-compose.yml
+python tests/real_apps/municipal.py philly-wifi --compose ../honua-server/docker-compose.yml
+python tests/real_apps/municipal.py seattle-p-patch --compose ../honua-server/docker-compose.yml
+python tests/real_apps/municipal.py raleigh-art
+```
+
+Cambridge’s Map Viewer link identifies the Community Gardens layer. Compare the publisher download’s IDs with the service, check the imported bounds against a fresh extent query, and read back the explicitly empty display field. [City GIS dataset and reuse terms](https://www.cambridgema.gov/gis/gisdatadictionary/recreation/recreation_communitygardens) · [City GIS Map Viewer](https://cambridgegis.maps.arcgis.com/apps/mapviewer/index.html?layers=56333c503f3c401a99716ab045f74a63)
+
+Philadelphia’s Vue app specifies its Wi-Fi layer with a literal query URL. Try the public page first, then the pinned app source. Check the download IDs, the import and published field definitions. Report UI verification separately. [Public finder](https://www.phila.gov/wifi/) · [Pinned app source and license](https://github.com/CityOfPhiladelphia/wifi-finder/tree/eb8ff2add456d38e56b8d9878781acb748593d21) · [Wi-Fi dataset and terms](https://opendataphilly.org/datasets/free-wifi/)
+
+Seattle’s embedded web map shows two filtered overlays of one service. Compare the download with the service, import the shared layer once, and check each overlay’s membership, popup, zoom, reset and layer controls. [Public garden map](https://www.seattle.gov/neighborhoods/p-patch-gardening/map-of-gardens) · [City web map](https://www.arcgis.com/home/item.html?id=73a5e4bb473440e28778c4915851d7ed) · [P-Patch dataset and terms](https://data-seattlecitygis.opendata.arcgis.com/datasets/SeattleCityGIS::p-patch-1)
+
+Raleigh’s published web map identifies the municipal art inventory. Compare the publisher’s GeoJSON with service IDs and coordinates, read back the GeoParquet snapshot and its service metadata, and request attachment counts only. [City collection](https://raleighnc.gov/arts/services/municipal-art-collection) · [Published web map](https://www.arcgis.com/home/item.html?id=7bfb2fd16afc4fbbae5ce4ca39c7a89d) · [City inventory and terms](https://www.arcgis.com/home/item.html?id=4d4e7ef8231743c58d7823d481cc7b6c)
+
+## Run City Count
+
+Install the [local prerequisites](#local-prerequisites-and-optional-upstream-runs) and start Docker. Use the server Compose file at revision `e4371c9003212247e6fd7e6e563317f195243939` and set `HONUA_SERVER_IMAGE` to the digest-pinned release image. Run City Count from the migration repository root.
+
+```sh
+python tests/real_apps/boundary.py city-count --mode honua-native \
+  --compose ../honua-server/docker-compose.yml
+```
+
+Repeat with `--mode honua-compat` for a fresh deployment. Each run prints the verdict and removes the source copy, converted app, data and disposable server. Exit 10 means a partial migration. The verdict includes the verified query count and the names of metadata properties that differ. Add `--output` when you want to retain the summary.
+
+## Run City Filter
+
+City Filter is a Honua-authored app that uses the same municipal layer. Its initial count uses a literal query. A second module takes a filter chosen in the UI. Run on a fresh deployment without model repair. The codemod handles the runtime filter and the browser verifies each selection.
+
+```sh
+python tests/real_apps/boundary.py city-filter --mode honua-native \
+  --compose ../honua-server/docker-compose.yml
+```
+
+The test checks all three selections against decoded gRPC-Web predicates and counts, including the empty result. For apps that need one repair, pass `--repair-model MODEL` with a signed-in Codex CLI. The app CLI runs the importer and codemod first, then selects one eligible source block with a verified binding. It rebuilds the candidate and replays the original interaction against the same import before accepting the patch.
+
+The summary gives the original CLI stages and hold count, any repair stages, stage durations in seconds, and model invocations, submitted prompt bytes and provider-reported tokens. Cached input is included in input. A null counter after an invocation means the provider did not report usage. The overall verdict preserves outstanding CLI holds, including published metadata differences. The top-level migration time includes its nested steps. Elapsed time also includes setup and teardown.
+
+For comparisons across runs, group by sample, mode, harness Git commit, server image ID and repair model. The harness records whether tracked files differed from its commit. The image ID comes from the running Honua container. Older summaries lack these build identifiers. Compare public metadata differences, verified interactions and conversion tokens separately from deployment, dependency installation and build times.
+
+## Run the Portland Heritage Tree chart
+
+The Esri Leaflet chart example uses Portland Parks & Recreation's Heritage Trees layer. Its original browser scenario hovers over a chart point, checks that the corresponding map marker stays visible, and moves away to restore the other markers. The runner renders the pinned example in scratch and uses the app CLI to discover the service. [Example source](https://github.com/Esri/esri-leaflet-doc/blob/af5e9a233255603aab925e3f87be3b4908050a0e/src/pages/examples/dynamic-chart.hbs) · [Code license](https://github.com/Esri/esri-leaflet-doc/blob/af5e9a233255603aab925e3f87be3b4908050a0e/LICENSE) · [Published layer](https://www.portlandmaps.com/metadata/index.cfm?ServerLayerID=516444&action=DisplayServiceLayer) · [PortlandMaps data terms](https://www.portlandmaps.com/bps/arpa/tos.pdf#page=3)
+
+```sh
+python tests/real_apps/boundary.py heritage-chart --mode honua-native \
+  --compose ../honua-server/docker-compose.yml
+```
+
+Set `HONUA_SERVER_IMAGE` to the server build under test. Check the queried extent in the source coordinate system, verify that the import preserves source object IDs, and compare every point and marker on hover and reset.
+
+## Run the Connecticut towns map
+
+Jack Dougherty’s MIT-licensed Leaflet example displays Connecticut town polygons using a published feature service. The runner supplies its pinned HTML URL directly to the app CLI and provides an external browser probe. The probe compares visible town IDs on initial load, an eastward keyboard pan and the return pan. It also checks the IDs and polygon geometry in the decoded Honua gRPC-Web response. [App source](https://github.com/JackDougherty/leaflet-esri/blob/204773d909674eacf10e9489d24120003ef67516/towns.html) · [Code license](https://github.com/JackDougherty/leaflet-esri/blob/204773d909674eacf10e9489d24120003ef67516/LICENSE) · [Published dataset](https://www.arcgis.com/home/item.html?id=27646b2cc27d4baea4f965591833b14c)
+
+```sh
+python tests/real_apps/boundary.py towns-pan --mode honua-native \
+  --compose ../honua-server/docker-compose.yml
+```
+
+Use a server build that preserves the source object ID when its field is named `FID`. Compare polygon identities on the initial viewport, the pan and the return.
+
+## Optional upstream compatibility cases
+
+These cases exercise more complex interactions. The optional `finder-boundary` control uses the pinned Esri Finder list, filter and detail components with the attributed Los Angeles dataset. Finder’s original map and venue services are a separate test. A full pass requires the migrated patch to build, reproduce the original user interaction and read operational data through the selected delivery path.
+
+| App or demo | Expected operational layers | Browser scenario |
+| --- | ---: | --- |
+| Finder | 3 | Filter venues, open a result, check sports, cluster and coordinates, then search for a missing venue. |
+| Dashboard | 1 | Check initial totals and fuel percentages, select solar, switch chart views and restore all plants. Run a separate native case with PMTiles and GeoParquet. |
+| Interactive Filter | 5 | Deselect a trail and toggle panoramic views. Verify the selections and map redraws. |
+| FeatureLayer query | 1 | Read 20 rows, advance one page and compare the names and incomes on both pages. |
+| Query related features | 1 | Click a feature, read its related records and clear the results. |
+| Popup actions | 1 | Click a trail, invoke the length action and compare the displayed distance. |
+| Size visualization | 1 | Move a slider with the keyboard, verify its value and observe the map redraw. |
+| Imagery pixel values | 0 (1 ImageServer) | Identify sea temperature at a point, change the displayed temperature range and replay the click against a COG. |
+
+The three layouts come from a pinned Git commit. The four standalone HTML demos use the repository's existing source fixtures with content digests and a versioned SDK URL. The imagery demo fetches the complete published HTML at run time and checks its SHA-256 before building. Each layout has a test-owned npm lock. The live basemap, datasets and CDN remain external dependencies. Each live job captures its own original-app baseline immediately before migration. A data update between observations can cause a difference worth investigating. [Sample manifest](samples.json) · [Esri layout sources](https://github.com/Esri/jsapi-resources/tree/e9d4aa0d42c1f84ba29d6780188bb94a8a34bc0c/layouts) · [Esri demo sources and provenance](../../packages/javascript/upstream/test/fixtures/esri-current-samples) · [Esri imagery demo](https://developers.arcgis.com/javascript/latest/sample-code/layers-imagery-pixelvalues/)
+
+## Local prerequisites and optional upstream runs
+
+Use Python 3.12, Node 22.12 or later in the Node 22 line, Git, and Chromium. From the repository root, install the two tools and the browser.
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+(cd packages/javascript && npm ci && npm run build && npx playwright-core install --with-deps --only-shell chromium)
+```
+
+Discovery reads source metadata and checks that the plan includes every layer URL registered for the sample. The target URL names the intended destination. It can be offline for this step. Baseline mode builds and drives the original app against its upstream services.
+
+```sh
+python tests/real_apps/run.py finder --target http://127.0.0.1:8080 --plan-only --output /tmp/finder-plan
+python tests/real_apps/run.py finder --baseline-only --output /tmp/finder-original
+```
+
+For a full upstream run, use the same Compose file and server image as City Count. The runner creates a local server and database with fresh credentials. Use the sample manifest to identify the source layer URLs. Supply a JSON object mapping each import or snapshot URL, including ImageServer URLs, to its applicable data reuse grant. The runner passes its scratch plan to the CLI with `--reviewed-plan`. A changed discovery digest stops the run before import.
+
+```json
+{
+  "https://gis.example.org/arcgis/rest/services/Places/FeatureServer/0": "Dataset owner authorization for this test, record 123"
+}
+```
+
+```sh
+python tests/real_apps/run.py finder --mode honua-native --compose ../honua-server/docker-compose.yml \
+  --source-rights /path/to/rights.json --allow-test-reads --output /tmp/finder-native
+```
+
+Newly imported services require authentication. On a disposable server bound to loopback, `--allow-test-reads` configures each verified service for anonymous reads with anonymous writes disabled. The browser then exercises the app without credentials. Omit the flag when the test deployment already provides the intended reader access.
+
+Run `honua-compat` against a fresh deployment to test the GeoServices REST route. Repeat native Finder and Dashboard once each on a second fresh deployment to catch accidental dependence on existing data or previously assigned IDs. Omit `--output` to print the verdict without saving a file. The layout runner also accepts `--git-mirror /path/to/checkout` when the pinned commit is already available locally.
+
+## Read a result
+
+`result.json` gives the last stage, status, counts, and available source and lock digests. A successful discovery or baseline has status `plan-only` or `baseline-only`. Only a complete migration receives `passed`. For upstream samples a missing grant, missing required output asset or outstanding manual-work hold returns `blocked` and exit 10. A broken build, incorrect response or behavior mismatch returns `failed` and exit 1. Each run deletes its temporary sources, datasets, converted apps, patches and browser output on exit. Live imports use isolated Compose volumes that the runner removes during teardown. The optional `--output` directory retains only `result.json`.
+
+The live runner applies the migration CLI's generated patch to a fresh copy of the original. Every planned import needs a verified publication. Native mode checks the patched source for Honua SDK use and legacy ArcGIS SDK references and decodes binary gRPC-Web requests and successful responses. Compatibility mode checks returned GeoServices REST query JSON. Both modes require productive reads from published bindings and block fallback requests to operational Esri services. The browser repeats the same scenario and compares the observed results. The related-record and popup demos replay the original click coordinates. The two-step harness clears pending verification only for stages it actually performed. Any outstanding manual-work hold fails full qualification.
+
+Finder, Dashboard and the imagery demo still need recorded reuse grants for their hosted datasets before a live import. The hosted Dashboard item credits the Global Power Plant Database and lists the Esri Master License Agreement in its terms of use. [Hosted Dashboard dataset](https://www.arcgis.com/home/item.html?id=848d61af726f40d890219042253bedd7)
+
+Native qualification of the related-record demo requires a relationship response that the test can decode. The pinned Honua feature service client exposes feature queries. The harness currently recognizes relationship responses on the REST path.
+
+## Distribution formats and fixture drift
+
+`python tests/real_apps/formats.py` exercises `honua-migrate content convert` on generated, known data. Use GDAL with COG, PMTiles and Parquet support. The workflow pins the conda-forge GDAL and Arrow/Parquet builds. The checks reopen the raster to compare pixels, georeferencing, tiling and overviews. They read both vector outputs back to GeoJSON and check coordinates and attributes, allowing for tile quantization. For the browser check, run `npm ci --ignore-scripts` and `npx playwright-core install --only-shell chromium` in `tests/real_apps/readers`, then add `--browser` to the format command. Chromium reads known COG pixels over distinct HTTP byte ranges. The GeoParquet check compares a filtered count and sum against the source. These checks qualify the converter independently. With the matching JavaScript migration engine built locally or on PATH, `python tests/real_apps/formats.py --app-browser` also runs the public app command on a disposable pixel picker. It checks the three displayed values on both builds, byte-range traffic, and the converted TIFF layout. To qualify snapshot delivery in an app, pass `--delivery vector-snapshots` for Dashboard or `--delivery cog` for the imagery sample. This option sets the test expectation. The runner applies the public CLI patch and serves the resulting build as generated. For Dashboard, Chromium must read both operational files, including a byte range in the PMTiles tile data, and display fuel totals that agree with an independent GeoParquet query. For imagery, Chromium must read distinct COG ranges and show the independently decoded temperature at the original coordinates. Both cases block feature-service fallback. A format candidate in a plan alone earns discovery credit. [PMTiles v3 header](https://github.com/protomaps/PMTiles/blob/main/spec/v3/spec.md#3-header)
+
+Use `python tests/real_apps/formats.py --published` to snapshot the Los Angeles MapServer layer and the Ottawa and Cambridge FeatureServer layers. The check reopens each GeoParquet file with GDAL, compares its feature count with the deployed service and verifies the sidecar against published fields, renderer, extent, attribution, item information and available authored XML. For Cambridge it also reads every point and compares its ID, coordinates and three catalog attributes. As with any live check, a publisher update during the run can affect the comparison. For a publisher-provided GeoJSON file, `content snapshot --download-url` can source the rows from the file while reading metadata from the deployed service.
+
+`python tests/real_apps/drift.py` compares upstream layout trees, HTML demo code and CDN versions with the recorded pins. Exit 1 means drift and exit 2 means an input could not be checked. To update a layout, review the new source, select its commit, regenerate its npm lock with `npm install --package-lock-only --ignore-scripts` if dependencies changed, and rerun discovery and the browser baseline. For a changed HTML demo, review its provenance, update the local fixture, its SHA-256 and the SDK pin as applicable, then rerun the same checks. [Workflow](../../.github/workflows/real-app-migrations.yml)
+
+The workflow runs generated-data format checks on covered pull requests. On a private repository, same-repository pull requests also run native City Count. Scheduled and default manual runs on the private default branch exercise City Count on two fresh deployments, one per mode, and check all three published municipal snapshots. Select `suite=upstream` on manual dispatch to run the full 23-job app matrix and upstream drift check. That matrix includes both controls, eight upstream samples, repeat native Finder and Dashboard runs, and a native Dashboard snapshot case. Set `MIGRATION_SERVER_IMAGE` to a digest-pinned Honua GHCR image for live app runs. For upstream datasets, supply the reviewed grant mapping in `MIGRATION_SAMPLE_RIGHTS`. If the workflow token cannot read the server repository, provide `MIGRATION_SERVER_READ_TOKEN` for checkout. The workflow retains the result summary and removes the disposable stack and volumes at job exit.

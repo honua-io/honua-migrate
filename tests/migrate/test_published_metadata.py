@@ -1,0 +1,514 @@
+"""Prove file-first imports retain the publisher's description and verify public readback."""
+
+import json
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import responses
+
+from honua_migrate import app_snapshot, published_metadata
+from honua_migrate.cli import main
+
+ROOT = "https://publisher.example/rest/services/Roads/MapServer"
+LAYER = ROOT + "/7"
+FILE = "https://publisher.example/roads.geojson"
+XML = "<metadata><abstract>Roads survey record</abstract></metadata>"
+FIELD = {"name": "id", "type": "esriFieldTypeOID", "alias": "Road ID"}
+RENDERER = {"renderer": {"type": "simple", "label": "Survey roads"}}
+CARD = {"title": "Streets", "accessInformation": "Survey team", "licenseInfo": "CC BY"}
+
+
+def publisher():
+    service = {"serviceDescription": "Survey roads", "hasMetadata": True}
+    layer = {
+        "id": 7,
+        "name": "Roads",
+        "hasMetadata": True,
+        "geometryType": "esriGeometryPoint",
+        "objectIdField": "id",
+        "fields": [FIELD],
+        "drawingInfo": RENDERER,
+        "editingInfo": {"lastEditDate": 10000},
+        "links": [
+            {
+                "href": "/roads.geojson",
+                "rel": "alternate",
+                "type": "application/geo+json",
+            }
+        ],
+    }
+    responses.get(ROOT, json=service)
+    responses.get(LAYER, json=layer)
+    for prefix in (ROOT + "/info", LAYER):
+        responses.get(prefix + "/metadata", body=XML, content_type="application/xml")
+        responses.get(prefix + "/iteminfo", json=CARD)
+
+
+def features(properties):
+    return {
+        "type": "FeatureCollection",
+        "description": "Untrusted export description",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": properties,
+                "geometry": {"type": "Point", "coordinates": [2, 3]},
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "case", ["valid", "wrong-id", "bad-schema", "stale", "invalid-date", "missing-file"]
+)
+@responses.activate
+def test_file_and_service_paths_keep_the_same_published_metadata(
+    case, monkeypatch, tmp_path
+):
+    publisher()
+    exported = features({"id": 8} if case == "wrong-id" else {"id": 7})
+    if case == "bad-schema":
+        exported["features"][0]["properties"]["extra"] = 9
+    responses.get(
+        FILE,
+        json=exported,
+        headers={
+            "Last-Modified": {
+                "stale": "Thu, 01 Jan 1970 00:00:01 GMT",
+                "invalid-date": "unknown",
+            }.get(case, "Wed, 21 Oct 2015 07:28:00 GMT")
+        },
+        status=404 if case == "missing-file" else 200,
+    )
+    calls = []
+
+    def query(request):
+        params = parse_qs(urlsplit(request.url).query)
+        calls.append(params["f"][0])
+        result = (
+            {"objectIds": [7], "objectIdFieldName": "id"}
+            if params["f"] == ["json"]
+            else features({"id": 7})
+        )
+        return 200, {}, json.dumps(result)
+
+    responses.add_callback(responses.GET, LAYER + "/query", callback=query)
+    monkeypatch.setattr(
+        app_snapshot,
+        "convert_dataset",
+        lambda src, dst, fmt: dst.write_bytes(src.read_bytes()),
+    )
+    monkeypatch.setenv("HONUA_API_KEY", "destination-only")
+    out = tmp_path / "snapshot"
+    assert (
+        main(
+            [
+                "content",
+                "snapshot",
+                LAYER,
+                "--output",
+                str(out),
+                "--format",
+                "geoparquet",
+            ]
+        )
+        == 0
+    )
+    metadata = json.loads((out / "metadata.json").read_text())
+    assert metadata["dataSource"] == ("download" if case == "valid" else "service")
+    assert calls == (["json"] if case == "valid" else ["json", "geojson"])
+    assert metadata["service"]["serviceDescription"] == "Survey roads"
+    for scope in ["service", "layer"]:
+        assert metadata[scope]["authoredMetadata"] == XML
+        assert metadata[scope]["itemInfo"] == CARD
+    assert metadata["layer"]["fields"] == [FIELD]
+    assert metadata["layer"]["drawingInfo"] == RENDERER
+    assert all("X-API-Key" not in call.request.headers for call in responses.calls)
+
+
+@responses.activate
+def test_declared_utf8_with_byte_order_mark_preserves_authored_xml():
+    document = '<?xml version="1.0" encoding="utf-8"?>' + XML
+    responses.get(LAYER + "/iteminfo", json=CARD)
+    responses.get(
+        LAYER + "/metadata",
+        body=document.encode("utf-8-sig"),
+        content_type="application/xml",
+    )
+    assert (
+        published_metadata.authored(LAYER, True, None)["authoredMetadata"] == document
+    )
+
+
+@responses.activate
+def test_unreadable_advertised_record_prevents_incomplete_snapshot(tmp_path):
+    publisher()
+    responses.replace(responses.GET, LAYER + "/metadata", status=404)
+    out = tmp_path / "missing-record"
+    assert (
+        main(
+            ["content", "snapshot", LAYER, "--output", str(out), "--format", "pmtiles"]
+        )
+        != 0
+    )
+    assert not out.exists()
+
+
+@responses.activate
+def test_empty_hosted_metadata_is_absent_only_if_optional():
+    responses.get(LAYER + "/iteminfo", json={"error": {"code": 400}})
+    responses.get(LAYER + "/metadata", body=b"")
+    assert published_metadata.authored(LAYER, None, None) == {}
+    with pytest.raises(published_metadata.MigrationError, match="Invalid published"):
+        published_metadata.authored(LAYER, True, None)
+
+
+@pytest.mark.parametrize("served", [True, False])
+@responses.activate
+def test_only_public_readback_clears_renderer_gap(served, monkeypatch):
+    target = "https://honua.example"
+    dest = target + "/rest/services/roads/FeatureServer/1"
+    endpoint = target + "/api/v1/admin/metadata/layers/11/drawing-info"
+    impacts = [{"serviceName": "roads", "identifier": "1", "previewStorageLayerId": 11}]
+    for path in ("services/roads", "metadata/layers/11"):
+        responses.get(
+            f"{target}/api/v1/admin/{path}/discovery",
+            json={"data": {"affectedPublications": impacts}},
+        )
+    layer = {"name": "Roads", "fields": [FIELD], "drawingInfo": RENDERER}
+    applied = []
+
+    def read_layer(url, headers=None):
+        if url == LAYER:
+            assert headers is None
+            return {}, layer
+        assert url == dest and headers == {"X-API-Key": "destination-only"}
+        result = dict(layer)
+        if not applied or not served:
+            result.pop("drawingInfo")
+        return {}, result
+
+    def apply(request):
+        applied.append(json.loads(request.body))
+        return 200, {}, "{}"
+
+    responses.add_callback(responses.PUT, endpoint, callback=apply)
+    monkeypatch.setattr(published_metadata, "published_layer", read_layer)
+    monkeypatch.setenv("HONUA_API_KEY", "destination-only")
+    bindings = {LAYER: {"serviceId": "roads", "layerId": 1}}
+    _, gaps = published_metadata.review_publications(bindings, target)
+    assert gaps == ["layer.drawingInfo"] and not applied
+    records, gaps = published_metadata.review_publications(bindings, target, apply=True)
+    assert applied == [RENDERER]
+    assert gaps == ([] if served else ["layer.drawingInfo"])
+    assert records[LAYER]["layer"]["drawingInfo"] == RENDERER
+
+
+def test_display_authoring_includes_false_and_zero_only_for_observed_gaps():
+    calls = []
+
+    class Client:
+        def request(self, method, path, *, payload):
+            calls.append((method, path, payload))
+
+    published_metadata.apply_layer_metadata(
+        Client(),
+        "/api/v1/admin/services/roads",
+        7,
+        27,
+        {
+            "defaultVisibility": False,
+            "minScale": 0,
+            "displayField": "Town",
+            "maxScale": 200,
+        },
+        ["layer.minScale", "layer.defaultVisibility", "layer.displayField"],
+    )
+    assert calls == [
+        (
+            "PUT",
+            "/api/v1/admin/metadata/layers/27/display",
+            {"defaultVisibility": False, "minScale": 0, "displayField": "Town"},
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "target", [{}, {"displayField": None}, {"displayField": "name"}]
+)
+def test_empty_display_field_requires_explicit_public_readback(target):
+    source = {"layer": {"displayField": ""}}
+    assert published_metadata.metadata_gaps(source, {"layer": target}) == [
+        "layer.displayField"
+    ]
+    assert published_metadata.metadata_gaps(source, source) == []
+    calls = []
+
+    class Client:
+        def request(self, method, path, *, payload):
+            calls.append(payload)
+
+    published_metadata.apply_layer_metadata(
+        Client(), "/admin/roads", 1, 4, source["layer"], ["layer.displayField"]
+    )
+    assert calls == [{"displayField": "", "suppressDisplayField": True}]
+
+
+def test_field_differences_are_content_free_and_do_not_relax_readback():
+    source = [
+        {"name": "Id", "type": "integer", "precision": 2, "domain": None},
+        {"name": "CODE", "nullable": False, "publisherExtension": "private"},
+        {"name": "code", "alias": "private"},
+        {"name": "X"},
+        {"name": "x"},
+        {"name": "gone"},
+        None,
+    ]
+    target = [
+        {"name": "id", "type": "integer", "precision": 2.0},
+        {"name": "CODE", "nullable": 0},
+        {"name": "Code"},
+        {"name": "x"},
+        {"name": "x"},
+        {"name": "extra"},
+    ]
+    assert published_metadata.field_differences(source, target) == {
+        "invalidSource": 1,
+        "ambiguousSource": 2,
+        "ambiguousTarget": 2,
+        "nameCase": 2,
+        "missingFromTarget": 1,
+        "targetOnly": 1,
+        "properties": {"alias": 1, "nullable": 1, "other": 1},
+    }
+    assert published_metadata.metadata_gaps(
+        {"layer": {"fields": source}}, {"layer": {"fields": target}}
+    ) == ["layer.fields"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "dedicated",
+        "shared",
+        "shared-resource",
+        "unknown",
+        "older-plan",
+        "etag-conflict",
+    ],
+)
+@responses.activate
+def test_service_edits_need_a_reviewed_dedicated_binding_and_public_readback(
+    case, monkeypatch
+):
+    target = "https://honua.example"
+    path = target + "/api/v1/admin/services/roads"
+    discovery_path = path + "/discovery"
+    rows = [{"serviceName": "roads", "identifier": "1", "previewStorageLayerId": 11}]
+    if case == "shared":
+        rows.append(
+            {"serviceName": "roads", "identifier": "2", "previewStorageLayerId": 12}
+        )
+    elif case == "unknown":
+        rows[0]["previewStorageLayerId"] = None
+    doc = {
+        "etag": "original",
+        "title": "Keep title",
+        "keywords": ["keep"],
+        "customFields": {"keep": "unchanged"},
+        "affectedPublications": rows,
+    }
+    responses.get(discovery_path, json={"data": doc})
+    resource_rows = list(rows)
+    if case == "shared-resource":
+        resource_rows.append(
+            {"serviceName": "parks", "identifier": "5", "previewStorageLayerId": 11}
+        )
+    responses.get(
+        target + "/api/v1/admin/metadata/layers/11/discovery",
+        json={"data": {"affectedPublications": resource_rows}},
+    )
+    writes = []
+
+    def edit(request):
+        writes.append((request.url, json.loads(request.body)))
+        return (
+            (409 if case == "etag-conflict" and request.url == discovery_path else 200),
+            {},
+            "{}",
+        )
+
+    responses.add_callback(responses.PUT, discovery_path, callback=edit)
+    responses.add_callback(responses.PUT, path + "/layers/1/metadata", callback=edit)
+    renderer_path = target + "/api/v1/admin/metadata/layers/11/drawing-info"
+    responses.add_callback(responses.PUT, renderer_path, callback=edit)
+    layer = {"name": "Roads", "copyrightText": "Publisher", "drawingInfo": RENDERER}
+
+    def read(url, headers=None):
+        if url == LAYER:
+            return {"serviceDescription": "Survey roads"}, layer
+        result = {"name": "Roads"}
+        service = {}
+        for url, _ in writes:
+            if url == discovery_path and case != "etag-conflict":
+                service["serviceDescription"] = "Survey roads"
+            elif url == renderer_path:
+                result["drawingInfo"] = RENDERER
+            elif url == path + "/layers/1/metadata":
+                result["copyrightText"] = "Publisher"
+        return service, result
+
+    monkeypatch.setattr(published_metadata, "published_layer", read)
+    monkeypatch.setenv("HONUA_API_KEY", "destination-only")
+    bindings = {LAYER: {"serviceId": "roads", "layerId": 1}}
+    options = (
+        {} if case == "older-plan" else {"service_properties": ["serviceDescription"]}
+    )
+    _, gaps = published_metadata.review_publications(
+        bindings, target, apply=True, **options
+    )
+    assert ("service.serviceDescription" in gaps) == (
+        case not in {"dedicated", "shared-resource"}
+    )
+    assert ("layer.drawingInfo" in gaps) == (
+        case in {"shared", "shared-resource", "unknown"}
+    )
+    assert "layer.copyrightText" not in gaps
+    assert [body for url, body in writes if url == discovery_path] == (
+        [
+            {
+                "etag": "original",
+                "title": "Keep title",
+                "keywords": ["keep"],
+                "description": "Survey roads",
+            }
+        ]
+        if case in {"dedicated", "shared-resource", "etag-conflict"}
+        else []
+    )
+
+
+def test_xml_readback_accepts_equivalent_serialization_and_detects_edits():
+    def record(xml):
+        return {"service": {"authoredMetadata": xml}, "layer": {}}
+
+    source = record('<metadata a="1" b="2"><title>Roads</title><empty/></metadata>')
+    target = record(
+        '<?xml version="1.0"?><metadata b="2" a="1"><title>Roads</title><empty></empty></metadata>'
+    )
+    assert published_metadata.metadata_gaps(source, target) == []
+    target["service"]["authoredMetadata"] = (
+        "<metadata><title>Bridges</title></metadata>"
+    )
+    assert published_metadata.metadata_gaps(source, target) == [
+        "service.authoredMetadata"
+    ]
+
+
+def test_range_domain_does_not_block_other_field_updates():
+    coded = {
+        "type": "codedValue",
+        "name": "Code",
+        "codedValues": [{"name": "A", "code": 1}],
+    }
+
+    class Client:
+        def request(self, method, path):
+            assert (method, path) == ("GET", "/fields")
+            return {
+                "data": {
+                    "fields": [
+                        {
+                            "name": "height",
+                            "alias": "H",
+                            "domain": coded,
+                            "hidden": True,
+                        },
+                        {"name": "class", "alias": "Class"},
+                    ]
+                }
+            }
+
+    fields = [
+        {
+            "name": "HEIGHT",
+            "alias": "Height",
+            "domain": {"type": "range", "range": [0, 100]},
+        },
+        {"name": "class", "alias": "Class", "domain": coded},
+    ]
+    assert published_metadata.field_updates(Client(), "/fields", fields) == [
+        {"name": "height", "alias": "Height", "domain": coded},
+        {"name": "class", "alias": "Class", "domain": coded},
+    ]
+
+
+@responses.activate
+def test_catalog_resolves_exact_logical_service_on_later_page():
+    target = "https://honua.example"
+    url = target + "/api/v1/admin/services"
+
+    def page(request):
+        params = parse_qs(urlsplit(request.url).query)
+        assert params["q"] == ["roads"]
+        current = int(params["page"][0])
+        items = (
+            [{"serviceName": "roads-copy"}]
+            if current == 1
+            else [
+                {
+                    "serviceName": "roads",
+                    "folderName": "Public",
+                    "publicName": "Streets",
+                }
+            ]
+        )
+        return (
+            200,
+            {},
+            json.dumps({"data": {"page": current, "total": 2, "items": items}}),
+        )
+
+    responses.add_callback(responses.GET, url, callback=page)
+    assert (
+        published_metadata.public_service_path(target, "roads", 2) == "Public/Streets"
+    )
+    assert len(responses.calls) == 2
+
+
+@pytest.mark.parametrize("folder", ["../Public", None])
+@responses.activate
+def test_incomplete_or_invalid_catalog_path_holds_binding(folder):
+    target = "https://honua.example"
+    responses.get(
+        target + "/api/v1/admin/services",
+        json={
+            "data": {
+                "items": [
+                    {
+                        "serviceName": "roads",
+                        "publicName": "roads",
+                        "folderName": folder,
+                        "folderId": "id",
+                    }
+                ]
+            }
+        },
+    )
+    with pytest.raises(published_metadata.MigrationError):
+        published_metadata.public_service_path(target, "roads", 2)
+
+
+@pytest.mark.parametrize(
+    "root", [{"error": {"code": 404}}, {"id": 1, "fields": []}, {"id": 2, "fields": []}]
+)
+@responses.activate
+def test_older_target_root_binding_requires_public_layer_readback(root):
+    target = "https://honua.example"
+    responses.get(target + "/api/v1/admin/services", status=404)
+    responses.get(target + "/rest/services/roads/FeatureServer/2", json=root)
+    if root.get("id") == 2:
+        assert published_metadata.public_service_path(target, "roads", 2) == "roads"
+    else:
+        with pytest.raises(published_metadata.MigrationError):
+            published_metadata.public_service_path(target, "roads", 2)

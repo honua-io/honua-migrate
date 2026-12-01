@@ -685,7 +685,7 @@ def test_apply_refuses_when_permission_or_schema_changes(
 
 @responses.activate
 def test_apply_queues_only_after_a_fresh_ready_recheck(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    sdk_call, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     _env(monkeypatch)
     plan = _plan(tmp_path, capsys)
@@ -700,7 +700,12 @@ def test_apply_queues_only_after_a_fresh_ready_recheck(
     responses.add(responses.GET, MANIFEST, json=second, status=200)
     _stub_jobs()
     _stub_jobs()
-    responses.add(responses.POST, START, json={"jobId": "job-1"}, status=202)
+    def start_after_preflight(operation, target, key, payload, timeout):
+        assert responses.calls[-1].request.url == JOBS
+        assert operation == "start"
+        return {"jobId": "job-1"}
+
+    sdk_call.side_effect = start_after_preflight
     code = _run(["services", "geoservices-rest", "preflight", "--retries", "0"])
     ready, _out, err = _report(capsys)
     assert code == 0, err
@@ -726,9 +731,7 @@ def test_apply_queues_only_after_a_fresh_ready_recheck(
     assert artifact["kind"] == "apply"
     assert artifact["preflight"]["outcome"] == "ready"
     assert artifact["preflight"]["identity"]["deploymentRevision"] == "b" * 40
-    posts = [call for call in responses.calls if call.request.method == "POST"]
-    assert len(posts) == 1
-    assert posts[0].request.url == START
+    sdk_call.assert_called_once()
     _assert_clean(captured.out, captured.err, output.read_text(encoding="utf-8"))
 
 

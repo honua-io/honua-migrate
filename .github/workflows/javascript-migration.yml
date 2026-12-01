@@ -64,5 +64,7 @@ jobs:
       - run: npm test
         if: steps.changed.outputs.value == 'true'
       - name: Verify imported-app browser evidence and false-success controls
-        run: npm run test:imported-app
+        run: |
+          npm run test:imported-app
+          node --test upstream/test/real-app-evidence.test.mjs
         if: steps.changed.outputs.value == 'true'

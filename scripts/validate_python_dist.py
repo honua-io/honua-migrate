@@ -183,6 +183,8 @@ def validate_wheel(path: Path, version: str) -> None:
             "honua_migrate/__main__.py",
             "honua_migrate/cli.py",
             "honua_migrate/py.typed",
+            "honua_migrate/services/dotnet/Honua.Migrate.Import.csproj",
+            "honua_migrate/services/dotnet/Program.cs",
             "honua_migrate/code/python/provenance.json",
             "honua_migrate/contract_schemas/v1/run.schema.json",
             "honua_migrate/assessment/__init__.py",
@@ -228,6 +230,8 @@ def validate_sdist(path: Path, version: str) -> None:
         f"{root}/scripts/validate_python_dist.py",
         f"{root}/src/honua_migrate/cli.py",
         f"{root}/src/honua_migrate/py.typed",
+        f"{root}/src/honua_migrate/services/dotnet/Honua.Migrate.Import.csproj",
+        f"{root}/src/honua_migrate/services/dotnet/Program.cs",
         f"{root}/src/honua_migrate/assessment/cli.py",
     }
     with tarfile.open(path, mode="r:gz") as archive:

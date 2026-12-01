@@ -62,6 +62,12 @@ smoke = [
 
 [tool.hatch.build]
 reproducible = true
+exclude = [
+  "/src/honua_migrate/services/dotnet/bin",
+  "/src/honua_migrate/services/dotnet/obj",
+  "/src/honua_migrate/services/dotnet/.gitignore",
+  "**/node_modules",
+]
 
 [tool.hatch.build.targets.wheel]
 # The package ships its own schema copy at

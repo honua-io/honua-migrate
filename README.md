@@ -58,6 +58,51 @@ breaking changes are permitted between v0.x minors, per the
 [versioning policy](docs/schemas/versioning.md). The output of
 `honua-migrate assess --version` is the authoritative installed version.
 
+## Migrate an app (preview)
+
+Point the CLI at an app checkout, GitHub repository or tree URL, or standalone HTML app URL. It discovers referenced service layers and writes a plan with proposed imports, static-format candidates and behaviors to review. For a Portal item or a deployed page with local dependencies, include its checkout with `--source ./finder` for JavaScript migration.
+
+Install both preview tools from the same checkout using Python 3.11+ and Node 22.12+.
+
+```sh
+python -m pip install -e .
+(cd packages/javascript && npm ci && npm run build && npm link)
+honua-migrate app ./finder --target https://honua.example --output ./finder-migration
+```
+
+Review `finder-migration/plan.json`. To apply it, set the target's `HONUA_API_KEY` in the environment and run the following commands.
+
+```sh
+honua-migrate apply run ./finder-migration/plan.json --output ./finder-migration/run.json --yes
+honua-migrate code migrate ./finder-migration/plan.json ./finder-migration/run.json \
+  --source ./finder --output ./finder-migration/app.patch --max-wait 300
+```
+
+To import the services and compare the converted app with the original in one invocation, supply a fresh output directory and a trusted browser scenario.
+
+```sh
+honua-migrate app ./finder --target https://honua.example --output ./finder-native \
+  --mode honua-native --yes --browser-script test:browser --compare-browser
+```
+
+The CLI waits for verified published layer IDs, runs the codemod and writes `app.patch`. It builds the source and patched checkouts and runs the same scenario on each. An external `--browser-probe /path/to/proof.mjs` also works for apps that have no npm test script. The scenario receives the migration mode, target, verified bindings and path to write its observations. Compare a digest of user-visible results and count the target responses the scenario decoded. Supply reader access appropriate for the app. Builds and browser probes execute locally with your filesystem access.
+
+Add `--repair-model MODEL` to permit one Codex CLI call for an eligible unresolved module after the import and baseline pass. The model receives the bounded source and caller, the migration instructions, and the target binding. The CLI accepts the change only after it rebuilds and the browser matches the original interaction with a verified target read. `app-metrics.json` records stage durations, model calls, and reported input, cached input and output tokens.
+
+Inspect `app-verification.json` for each stage and any manual work. Exit 0 requires every stage to pass and all migration holds to clear. Omitting the browser script produces a patch with verification pending (exit 10). You can also pass `--browser-script` to `code migrate` with a new patch filename to verify an existing import.
+
+After a verified service import, `app --yes` applies supported layer settings and reads the target service and layer back. Check `app-published-metadata.json` for the source description, authored XML, item information, and any target differences. A metadata gap leaves the migration partial (exit 10), even when the browser passes. The standalone `code migrate` command checks metadata and can apply the same settings with `--apply-published-metadata` on a plan that includes those writes.
+
+The default `honua-native` mode converts supported literal ArcGIS count, object-ID, and attributes-only feature queries to gRPC-Web calls through the Honua JavaScript SDK. Select `--mode honua-compat` to use the existing compatibility codemod and GeoServices REST. Portal bindings, widgets, rendering, authentication, edits, and dynamic queries can still require work. Planning on Esri's Finder, Dashboard, and Interactive Filter samples identified three, one, and five operational feature layers respectively. [Esri app samples](https://github.com/Esri/jsapi-resources/tree/e9d4aa0d42c1f84ba29d6780188bb94a8a34bc0c)
+
+For a checkout that reads a self-contained GeoTIFF, pass `--cog-asset public/grid.tif` to `app`. Repeat the option for additional files. The CLI writes the converted binaries into `app-checkout` at their original paths. A paired browser probe can verify pixel values and distinct HTTP byte ranges for each file.
+
+Use `honua-migrate content convert --help` to convert a local snapshot to COG, PMTiles, or GeoParquet using GDAL. Editable data can stay service-backed. Run `honua-migrate skill export migrate` to read the migration skill from the installed CLI.
+
+Use `honua-migrate content snapshot LAYER_URL --format geoparquet --output NEW_DIRECTORY` to create a read-only vector asset and its `metadata.json` from a published layer. The snapshot can also produce PMTiles. It tries an advertised same-origin GeoJSON download or an explicit `--download-url`, then queries the service if the file is unavailable or fails validation. In both cases the service supplies the schema, renderer, attribution and available authored records. Live feature-service imports continue to use the service endpoint.
+
+The real-app suite migrates the Honua-authored City Count app against Los Angeles open data and checks GeoParquet snapshots against deployed municipal services in Los Angeles and Ottawa. Runs use disposable storage for data, converted apps and the test database. Eight pinned Esri samples are available for optional compatibility testing. [Run the real-app qualification suite](tests/real_apps/README.md)
+
 ## Quick start
 
 Requires Python 3.11+.
@@ -248,6 +293,28 @@ Artifact `diagnostics[].code` is a locked enum (`rate-limited`,
 `unsupported-item-type`, `redacted-field`) so reviewers can audit exactly what
 a diagnostic may say; see the
 [diagnostic code catalog](docs/schemas/assessment-footprint.v0.1.md#diagnostic-code-catalog).
+
+## GeoServices import setup
+
+App migrations, `services geoservices-rest apply`, and hosted-layer imports from
+`honua-js-migrate demo` and `content import` queue each layer through
+the Honua .NET Admin SDK. The server reads the source and publishes the layer.
+App conversion uses the same SDK to check the job and bind the published layer
+to the converted app.
+
+Build the import helper once with the .NET 10 SDK and put its directory on
+`PATH` in the environment that runs `honua-migrate`. The Python distribution
+includes the helper source. From the active Python environment on Linux or macOS, run
+
+```bash
+project=$(python -c 'from importlib.resources import files; print(files("honua_migrate.services") / "dotnet" / "Honua.Migrate.Import.csproj")')
+tool_dir="$HOME/.local/share/honua-migrate/import"
+dotnet publish "$project" -c Release --artifacts-path "$tool_dir/build" -o "$tool_dir/bin"
+export PATH="$tool_dir/bin:$PATH"
+```
+
+Planning works with the Python CLI alone. Standalone `status` and `resume`
+read the server response directly to preserve version-specific status and fidelity fields.
 
 ## Resuming service imports
 

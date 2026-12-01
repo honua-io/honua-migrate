@@ -5,6 +5,7 @@ import path from "node:path";
 import type { WebMapJson } from "@honua/sdk/webmap";
 import { parseWebMap } from "@honua/sdk/webmap";
 import { stringifyArtifact } from "./artifact-safety.js";
+import { previewBoundApp } from "./bound-app.js";
 import {
   type CodemodMetricsByKind,
   type CodemodTarget,
@@ -265,8 +266,16 @@ const DEFAULT_REAL_SAMPLE_FIXTURE_NAMES = [
 ] as const;
 const DEFAULT_DEMO_FIXTURE_NAME = MIGRATION_DEMO_PRIMARY_TARGET.fixtureName;
 
-const parsed = parseArgs(process.argv.slice(2));
-if (!parsed) {
+const boundPreview = process.argv[2] === "app-preview";
+const parsed = boundPreview ? undefined : parseArgs(process.argv.slice(2));
+if (boundPreview) {
+  try {
+    process.stdout.write(JSON.stringify(previewBoundApp(JSON.parse(fs.readFileSync(0, "utf8")))));
+  } catch {
+    process.stderr.write("Unable to generate the app preview. Check the source and layer bindings.\n");
+    process.exitCode = 1;
+  }
+} else if (!parsed) {
   printUsage();
   process.exitCode = 1;
 } else {

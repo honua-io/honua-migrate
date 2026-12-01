@@ -9,12 +9,17 @@ import typer
 
 from ._assessment_mount import assess_app
 
+from .app_plan import plan_create_command
+from .app_run import AppExecutor, app_command, code_migrate_command
+from .app_snapshot import content_snapshot_command
+from .app_content import content_convert_command, skill_export_command
 from .code.python.app import python_app
 from .contracts import EXIT_APPLY_REFUSED, EXIT_UNAVAILABLE, MigrationError
 from .runs.cli import (
     apply_resume_command,
     apply_run_command,
     reconcile_compare_command,
+    register_executor,
     verify_plan_command,
 )
 
@@ -27,6 +32,7 @@ cli_app = typer.Typer(
 services_app = typer.Typer(help="Service-specific migration commands.", no_args_is_help=True)
 plan_app = typer.Typer(help="Create and inspect migration plans.", no_args_is_help=True)
 content_app = typer.Typer(help="Migrate content and dependencies.", no_args_is_help=True)
+skill_app = typer.Typer(help="Export bundled agent skills.", no_args_is_help=True)
 code_app = typer.Typer(help="Migrate code integrations.", no_args_is_help=True)
 apply_app = typer.Typer(help="Apply an approved migration plan.", no_args_is_help=True)
 reconcile_app = typer.Typer(help="Reconcile migration results.", no_args_is_help=True)
@@ -64,11 +70,16 @@ def _discover_service_apps() -> None:
         register_service_app(command_name, service_app)
 
 
-plan_app.command("create")(unavailable("plan create"))
+register_executor("app", lambda _: AppExecutor())
+cli_app.command("app")(app_command)
+plan_app.command("create")(plan_create_command)
 plan_app.command("show")(unavailable("plan show"))
 plan_app.command("verify")(verify_plan_command)
 content_app.command("migrate")(unavailable("content migrate"))
-code_app.command("migrate")(unavailable("code migrate"))
+content_app.command("convert")(content_convert_command)
+content_app.command("snapshot")(content_snapshot_command)
+skill_app.command("export")(skill_export_command)
+code_app.command("migrate")(code_migrate_command)
 code_app.add_typer(python_app, name="python")
 apply_app.command("plan")(unavailable("apply plan", apply=True))
 apply_app.command("run")(apply_run_command)
@@ -81,6 +92,7 @@ cli_app.add_typer(assess_app, name="assess")
 cli_app.add_typer(plan_app, name="plan")
 cli_app.add_typer(services_app, name="services")
 cli_app.add_typer(content_app, name="content")
+cli_app.add_typer(skill_app, name="skill")
 cli_app.add_typer(code_app, name="code")
 cli_app.add_typer(apply_app, name="apply")
 cli_app.add_typer(reconcile_app, name="reconcile")

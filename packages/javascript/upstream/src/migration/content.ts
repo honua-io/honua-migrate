@@ -352,7 +352,6 @@ export async function runContentExport(options: ContentExportOptions): Promise<C
 }
 
 export async function runContentImport(options: ContentImportOptions): Promise<ContentImportReport> {
-  const fetchFn = options.fetchFn ?? fetch.bind(globalThis);
   const sourceDir = path.resolve(options.sourceDir);
   const outputDir = path.resolve(options.outputDir ?? path.join(sourceDir, "content-import"));
   fs.mkdirSync(outputDir, { recursive: true });
@@ -389,7 +388,7 @@ export async function runContentImport(options: ContentImportOptions): Promise<C
             tableName,
             timeoutMs: options.timeoutMs ?? DEFAULT_IMPORT_TIMEOUT_MS,
             pollIntervalMs: options.pollIntervalMs ?? DEFAULT_IMPORT_POLL_INTERVAL_MS,
-            fetchFn,
+            fetchFn: options.fetchFn,
             autoPublish: true,
           });
 

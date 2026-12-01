@@ -11,6 +11,9 @@ import { getPreparedMigrationCliPath } from "./prepared-sdk-artifacts.js";
 const tempDirs: string[] = [];
 let server: http.Server | undefined;
 let adminBaseUrl = "";
+const sdkCalls: string[] = [];
+const sdkImportUrl = "/proxy/api/v1/admin/import/geoservices";
+const sourceService = "https://arcgis.example/rest/services/incidents/FeatureServer";
 const remoteSecrets = ["demo-password-value", "demo-credential-value", "demo-bearer-value"];
 
 function makeTempDir(): string {
@@ -56,7 +59,29 @@ async function runCli(
 }
 
 beforeAll(async () => {
-  server = http.createServer((_req, res) => {
+  server = http.createServer((req, res) => {
+    if (req.url?.startsWith("/proxy/")) {
+      sdkCalls.push(`${req.method} ${req.url}`);
+      res.setHeader("Content-Type", "application/json");
+      if (req.method === "POST" && req.url === `${sdkImportUrl}/start`) {
+        res.writeHead(202);
+        res.end(JSON.stringify({ jobId: "job-1", message: "queued", statusUrl: "/status", cancelUrl: "/cancel" }));
+      } else if (req.method === "GET" && req.url === `${sdkImportUrl}/jobs/job-1`) {
+        res.end(
+          JSON.stringify({
+            jobId: "job-1",
+            sourceLayerId: 0,
+            sourceServiceUrl: sourceService,
+            tableName: "incidents",
+            status: 8,
+            featuresProcessed: 7,
+          }),
+        );
+      } else {
+        res.writeHead(404).end();
+      }
+      return;
+    }
     res.statusCode = 500;
     res.setHeader("Content-Type", "application/json");
     res.end(
@@ -165,6 +190,43 @@ describe("migration cli demo", () => {
     expect(result.stderr).toContain("--acknowledge-mutations");
     expect(`${result.stdout}\n${result.stderr}`).not.toContain(secret);
     expect(fs.existsSync(outputDir)).toBe(false);
+  });
+
+  it("submits and polls a hosted-layer import through the .NET SDK", { timeout: 60_000 }, async () => {
+    const root = makeTempDir();
+    const report = path.join(root, "report.json");
+    const result = await runCli(
+      [
+        "demo",
+        "--acknowledge-mutations",
+        "--fixtures-root",
+        path.join(getProjectRoot(), "test", "fixtures"),
+        "--fixture",
+        "esri-demo-feature-table-relates-app",
+        "--output-dir",
+        path.join(root, "output"),
+        "--admin-base-url",
+        `${adminBaseUrl}/proxy`,
+        "--source-service-url",
+        sourceService,
+        "--layer-id",
+        "0",
+        "--table-name",
+        "incidents",
+        "--skip-reconcile",
+        "--report",
+        report,
+      ],
+      getProjectRoot(),
+    );
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(sdkCalls).toEqual([`POST ${sdkImportUrl}/start`, `GET ${sdkImportUrl}/jobs/job-1`]);
+    expect(JSON.parse(fs.readFileSync(report, "utf8")).import).toMatchObject({
+      jobId: "job-1",
+      status: "Completed",
+      featuresProcessed: 7,
+    });
   });
 
   it("does not expose remote import error bodies in CLI stderr", { timeout: 60_000 }, async () => {

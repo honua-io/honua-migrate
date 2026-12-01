@@ -1,0 +1,168 @@
+name: Real app migrations
+on:
+  pull_request:
+    paths:
+      - 'src/honua_migrate/**'
+      - 'tests/real_apps/**'
+      - 'packages/javascript/**'
+      - 'tests/migrate/test_real_apps_gate.py'
+      - 'tests/migrate/test_app_migration.py'
+      - 'tests/migrate/test_published_metadata.py'
+      - '.github/workflows/real-app-migrations.yml'
+      - '.github/actions/setup-import-helper/**'
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Live migration cases to qualify
+        type: choice
+        default: open-data
+        options:
+          - open-data
+          - upstream
+  schedule:
+    - cron: '17 8 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  upstream-drift:
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'upstream'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: python3 tests/real_apps/drift.py
+
+  formats:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - working-directory: tests/real_apps/readers
+        run: |
+          npm ci --ignore-scripts
+          npx playwright-core install --with-deps --only-shell chromium
+      - working-directory: packages/javascript
+        run: |
+          npm ci
+          npm run build
+      - uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462 # v2.0.7
+        with:
+          environment-name: formats
+          create-args: >-
+            python=3.12 pip gdal=3.13.3 libgdal-arrow-parquet=3.13.3
+      - shell: bash -el {0}
+        run: |
+          python -m pip install -e .
+          python tests/real_apps/formats.py --browser --app-browser
+      - name: Compare municipal GeoParquet snapshots with their published metadata
+        if: github.event.repository.private && github.event_name != 'pull_request'
+        shell: bash -el {0}
+        run: python tests/real_apps/formats.py --published
+
+  cases:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: select
+        env:
+          SUITE: ${{ inputs.suite || 'open-data' }}
+        run: echo "matrix=$(python3 tests/real_apps/matrix.py "$GITHUB_EVENT_NAME" --suite "$SUITE")" >> "$GITHUB_OUTPUT"
+
+  live:
+    needs: cases
+    if: >-
+      github.event.repository.private &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.cases.outputs.matrix) }}
+    name: ${{ matrix.sample }} / ${{ matrix.mode }} / ${{ matrix.delivery }} / fresh deployment ${{ matrix.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: honua-io/honua-server
+          ref: e4371c9003212247e6fd7e6e563317f195243939
+          path: test-server
+          token: ${{ secrets.MIGRATION_SERVER_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - uses: ./.github/actions/setup-import-helper
+      - run: python -m pip install -e .
+      - working-directory: packages/javascript
+        run: |
+          npm ci
+          npm run build
+          npx playwright-core install --with-deps --only-shell chromium
+      - uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462
+        if: matrix.delivery != 'feature-service'
+        with:
+          environment-name: readers
+          create-args: gdal=3.13.3 libgdal-arrow-parquet=3.13.3
+      - name: Expose the independent snapshot readers
+        if: matrix.delivery != 'feature-service'
+        shell: bash -el {0}
+        run: |
+          mkdir -p "$RUNNER_TEMP/geo-tools"
+          for tool in ogrinfo gdalinfo gdallocationinfo; do
+            ln -s "$(command -v "$tool")" "$RUNNER_TEMP/geo-tools/$tool"
+          done
+          echo "$RUNNER_TEMP/geo-tools" >> "$GITHUB_PATH"
+      - name: Exercise the app on a fresh server and database
+        env:
+          SAMPLE: ${{ matrix.sample }}
+          MODE: ${{ matrix.mode }}
+          DELIVERY: ${{ matrix.delivery }}
+          HONUA_SERVER_IMAGE: ${{ vars.MIGRATION_SERVER_IMAGE }}
+          APPROVED_SOURCES: ${{ vars.MIGRATION_SAMPLE_RIGHTS }}
+          GITHUB_TOKEN: ${{ github.token }}
+          HONUA_DEV_CORS_ORIGIN: http://127.0.0.1:4173
+          HONUA_DEV_GRANT_EDITION: Enterprise
+        run: |
+          set -euo pipefail
+          [[ "$HONUA_SERVER_IMAGE" =~ ^ghcr\.io/honua-io/[[:alnum:]_.-]+@sha256:[0-9a-f]{64}$ ]] || { echo "Set MIGRATION_SERVER_IMAGE to a pinned Honua image"; exit 1; }
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$HONUA_SERVER_IMAGE"
+          docker logout ghcr.io
+          unset GITHUB_TOKEN
+          if [[ "$SAMPLE" == city-count || "$SAMPLE" == finder-boundary ]]; then
+            python tests/real_apps/boundary.py "$SAMPLE" --mode "$MODE" \
+              --compose test-server/docker-compose.yml --output "$RUNNER_TEMP/evidence"
+            exit
+          fi
+          trap 'rm -f "$RUNNER_TEMP/rights.json"' EXIT
+          umask 077
+          if [[ -z "$APPROVED_SOURCES" ]]; then APPROVED_SOURCES='{}'; fi
+          printf '%s' "$APPROVED_SOURCES" > "$RUNNER_TEMP/rights.json"
+          python -c 'import json,sys; assert isinstance(json.load(open(sys.argv[1])),dict)' "$RUNNER_TEMP/rights.json"
+          python tests/real_apps/run.py "$SAMPLE" --mode "$MODE" --delivery "$DELIVERY" --compose test-server/docker-compose.yml \
+            --source-rights "$RUNNER_TEMP/rights.json" --allow-test-reads --output "$RUNNER_TEMP/evidence"
+      - name: Record outcome without copying app code or datasets
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/evidence/result.json"; then
+            cat "$RUNNER_TEMP/evidence/result.json" >> "$GITHUB_STEP_SUMMARY"
+          fi
