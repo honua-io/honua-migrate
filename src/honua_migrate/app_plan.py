@@ -7,9 +7,10 @@ import json
 import os
 import re
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
-from urllib.parse import parse_qs, urlsplit, urlunsplit
+from urllib.parse import parse_qs, unquote, urlsplit, urlunsplit
 
 import typer
 
@@ -23,7 +24,13 @@ from .contracts import (
     MigrationPlan,
     plan_digest,
 )
-from .published_metadata import AUTHORABLE, SERVICE_AUTHORABLE
+from .published_metadata import (
+    AUTHORABLE,
+    ITEM_KEYS,
+    LAYER_KEYS,
+    SERVICE_AUTHORABLE,
+    SERVICE_KEYS,
+)
 from .runs.orchestration import write_new_artifact
 from .services.geoservices_rest import _safe_url
 
@@ -190,7 +197,8 @@ def hub_item_id(app: str) -> str | None:
     ):
         return None
     item = re.fullmatch(
-        r"/(?:maps|apps)/([0-9a-fA-F]{32})(?:/(?:about|explore))?/?", parts.path
+        r"/(?:maps|apps|datasets)/([0-9a-fA-F]{32})(?:/(?:about|explore))?/?",
+        parts.path,
     )
     return item[1].lower() if item else None
 
@@ -272,6 +280,89 @@ def _document_refs(
             value.get(key) for key in ("url", "itemId", "layers", "featureCollection")
         ):
             holds.add("Layer without a static URL or Portal item needs review.")
+
+
+def portal_app_refs(
+    document: dict[str, Any], items: set[str], services: set[str], holds: set[str]
+) -> list[dict[str, Any]] | None:
+    """Preserve published Map Series order while resolving each child map once."""
+    values = document.get("values")
+    template = values.get("template") if isinstance(values, dict) else None
+    if (
+        not isinstance(values, dict)
+        or not isinstance(template, dict)
+        or template.get("name") != "Map Series"
+    ):
+        _document_refs(document, items, services, holds)
+        return None
+    story = values.get("story")
+    _document_refs(
+        {k: v for k, v in document.items() if k != "values"}, items, services, holds
+    )
+    _document_refs(
+        {k: v for k, v in values.items() if k != "story"}, items, services, holds
+    )
+    if (
+        not isinstance(story, dict)
+        or story.get("storage") != "WEBAPP"
+        or not isinstance(story.get("entries"), list)
+    ):
+        holds.add("Review the Map Series storage before resolving its entries.")
+        return []
+    _document_refs(
+        {k: v for k, v in story.items() if k != "entries"}, items, services, holds
+    )
+    entries = []
+    for index, entry in enumerate(story["entries"]):
+        if not isinstance(entry, dict) or entry.get("status") != "PUBLISHED":
+            holds.add("Review unpublished or conditional Map Series entries.")
+            continue
+        media = entry.get("media")
+        if not isinstance(media, dict):
+            media = {}
+        kind = media.get("type")
+        view: dict[str, Any] = {"entry": index, "mediaType": "unresolved"}
+        if kind == "webmap" and isinstance(media.get("webmap"), dict):
+            item = media["webmap"].get("id")
+            if isinstance(item, str) and ITEM.fullmatch(item):
+                view.update(mediaType="webmap", itemId=item.lower())
+                items.add(item.lower())
+        elif kind in ("image", "video", "webpage") and isinstance(
+            media.get(kind), dict
+        ):
+            view["mediaType"] = kind
+        if view["mediaType"] == "unresolved":
+            holds.add("Review unresolved Map Series media before converting the view.")
+        else:
+            # Other media slots may still contain settings for a previous selection.
+            _document_refs(media[kind], items, services, holds)
+        entries.append(view)
+    holds.add("Verify Map Series navigation and each view’s extent, layers and media.")
+    return entries
+
+
+def basemap_dependencies(document: dict[str, Any]) -> list[dict[str, str]]:
+    """Describe Web Map draw order without contacting tile or style providers."""
+    basemap = document.get("baseMap")
+    layers = basemap.get("baseMapLayers") if isinstance(basemap, dict) else None
+    result = []
+    for layer in layers if isinstance(layers, list) else []:
+        entry: dict[str, str] = {}
+        if isinstance(layer, dict):
+            if isinstance(kind := layer.get("layerType"), str):
+                entry["layerType"] = kind
+            if isinstance(item := layer.get("itemId"), str) and ITEM.fullmatch(item):
+                entry["itemId"] = item.lower()
+            for key in ("url", "styleUrl"):
+                if isinstance(url := layer.get(key), str):
+                    try:
+                        safe = _safe_url(url, protect_transport=True)
+                        if ";" not in unquote(urlsplit(safe).path):
+                            entry[key] = safe
+                    except (MigrationError, ValueError):
+                        pass
+        result.append(entry)
+    return result
 
 
 def is_portable_srid(value: object) -> bool:
@@ -362,8 +453,14 @@ def vector_delivery(
     }
 
 
+@dataclass(frozen=True)
+class PortalDeployment:
+    item: str
+    page_digest: str
+
+
 def create_plan(
-    app: str,
+    app: str | PortalDeployment,
     target: str,
     mode: str,
     source: Path | None,
@@ -380,6 +477,12 @@ def create_plan(
     services: set[str] = set()
     holds: set[str] = set()
     fingerprint = None
+    deployment = app if isinstance(app, PortalDeployment) else None
+    if isinstance(app, PortalDeployment):
+        app = app.item
+        holds.add(
+            "Review the deployed Map Tour configuration and verify stop navigation."
+        )
     if not app.startswith(("https://", "http://")) and Path(app).is_dir():
         if source is not None:
             raise typer.BadParameter("Use one source directory.")
@@ -400,6 +503,10 @@ def create_plan(
         _safe_url(portal or "https://www.arcgis.com", protect_transport=True)
     )
     visited: set[str] = set()
+    portal_documents = {}
+    service_documents = {}
+    basemaps = {}
+    series = {}
     while items - visited:
         if len(visited) >= 512:
             raise typer.BadParameter("Portal graph exceeds 512 items.")
@@ -408,6 +515,13 @@ def create_plan(
         try:
             metadata = client.get_json(f"content/items/{item}")
             item_type = metadata.get("type", "")
+            document = {
+                "item": {
+                    k: metadata[k]
+                    for k in (*ITEM_KEYS, "url", "access")
+                    if k in metadata
+                }
+            }
             if item_type in {
                 "Feature Service",
                 "Map Service",
@@ -417,7 +531,25 @@ def create_plan(
                 _document_refs({"url": metadata.get("url")}, items, services, holds)
             else:
                 data = client.get_json(f"content/items/{item}/data")
-                _document_refs(data, items, services, holds)
+                document["data"] = data
+                if item_type == "Web Map" and (layers := basemap_dependencies(data)):
+                    basemaps[item] = layers
+                if (
+                    item_type == "Web Mapping Application"
+                    and not data
+                    and metadata.get("url")
+                ):
+                    holds.add(
+                        f"Portal application {item} registers a deployment URL only. "
+                        "Inspect its deployment or supply the source checkout."
+                    )
+                if item_type == "Web Mapping Application":
+                    entries = portal_app_refs(data, items, services, holds)
+                    if entries is not None:
+                        series[item] = entries
+                else:
+                    _document_refs(data, items, services, holds)
+            portal_documents[item] = plan_digest(document)
         except PortalError as exc:
             raise MigrationError(
                 f"Unable to resolve Portal item {item}.", exit_code=EXIT_REMOTE_ERROR
@@ -438,6 +570,19 @@ def create_plan(
                 exit_code=EXIT_REMOTE_ERROR,
             ) from exc
         holds.add(f"Review app references to the original service root {root}.")
+        service_documents[root] = plan_digest(
+            {
+                k: catalog[k]
+                for k in (
+                    *SERVICE_KEYS,
+                    "capabilities",
+                    "maxRecordCount",
+                    "layers",
+                    "tables",
+                )
+                if k in catalog
+            }
+        )
         for entry in catalog.get("layers", []):
             if (
                 not isinstance(entry, dict)
@@ -480,6 +625,19 @@ def create_plan(
                         holds.add(f"Unable to verify the source layer at {url}.")
                         continue
                 else:
+                    service_documents[url] = plan_digest(
+                        {
+                            k: metadata[k]
+                            for k in (
+                                *LAYER_KEYS,
+                                "id",
+                                "capabilities",
+                                "maxRecordCount",
+                                "advancedQueryCapabilities",
+                            )
+                            if k in metadata
+                        }
+                    )
                     if entry is None and (
                         metadata.get("type") != "Feature Layer"
                         or not metadata.get("geometryType")
@@ -509,7 +667,7 @@ def create_plan(
                 )
             holds.add(f"Review service coverage for {url}")
     if not services:
-        holds.add("No static service references found. Inspect runtime requests.")
+        holds.add("No static operational services found. Inspect runtime requests.")
     inventory = {
         "id": "app-inventory",
         "kind": "app-inventory",
@@ -518,8 +676,13 @@ def create_plan(
         "target": target,
         "mode": mode,
         "sourceDigest": fingerprint,
+        **({"deploymentPageDigest": deployment.page_digest} if deployment else {}),
         "portal": client.portal_url,
         "items": sorted(visited),
+        **({"portalDocumentDigests": portal_documents} if portal_documents else {}),
+        **({"serviceMetadataDigests": service_documents} if service_documents else {}),
+        **({"basemapLayers": basemaps} if basemaps else {}),
+        **({"mapSeriesEntries": series} if series else {}),
         "holds": sorted(holds),
         "formatCandidates": formats,
         **({"cogAssets": rasters} if rasters else {}),
@@ -534,10 +697,10 @@ def create_plan(
     return plan
 
 
-def local_checkout(app: str, source: Path | None) -> Path | None:
+def local_checkout(app: str | PortalDeployment, source: Path | None) -> Path | None:
     if source:
         return source
-    if app.startswith(("https://", "http://")):
+    if isinstance(app, PortalDeployment) or app.startswith(("https://", "http://")):
         return None
     candidate = Path(app)
     return candidate if candidate.is_dir() else None

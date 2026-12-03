@@ -6,13 +6,35 @@ The independent GeoParquet checks also cover the City of Ottawa’s hosted 2022�
 
 ## Kentucky portal candidates
 
-Start with indexed catalog descriptions to select a case. Rehearse the UI locally against synthetic data. If a live check is needed, fetch the selected item once, cache it in scratch and serialize requests. Stop on HTTP 429 or a publisher outage. Reuse the scratch copy across retries and remove it after the run.
+These 18 entries come from the Kentucky DGI account’s Web Mapping Application listings. The catalog also publishes web maps and datasets as separate item types. A public listing establishes discoverability. Check reuse rights for the application, data and media independently. [Kentucky Open GIS Data](https://opengisdata.ky.gov/) · [Publisher application listings](https://www.arcgis.com/sharing/rest/search?f=pjson&q=owner%3AKentucky_DGI%20AND%20type%3A%22Web%20Mapping%20Application%22&num=100)
 
-| Candidate | Conversion question | Reuse and scope |
+| App family | Publisher items | Qualification scope |
 | --- | --- | --- |
-| [Kentucky river boundary polygons](https://opengisdata.ky.gov/datasets/mississippi-river-and-ohio-river-polygon-kentucky-border/about) | Can a small polygon layer preserve its IDs, geometry and published field definitions through gRPC and GeoServices? | The catalog lists CC0. Use a synthetic viewer or one with a separate code license. |
-| [Kentucky topographic web map](https://opengisdata.ky.gov/maps/799053a02d3b4c9286b3f26033e24407/about) | Can discovery distinguish tiled basemaps from operational features? | Review each referenced service before downloading assets. |
-| [Kentucky landslides web map](https://opengisdata.ky.gov/maps/446f2e3c3b7140f18f11ba946c8290fb/about) | Which datasets and popups would a portal conversion need? | The publisher lists specific use terms. Limit initial qualification to item discovery. |
+| Map Tour | [State Park Lodges](https://www.arcgis.com/home/item.html?id=6a135cbe279145ab9e689317c39f2c40), [Physiographic Regions](https://www.arcgis.com/home/item.html?id=7fd70fdbee03483799b115488d2dc626), [State Forests](https://www.arcgis.com/home/item.html?id=101fa6eaa67449f8a08a6945a55132a3), [Bourbon Trail Craft Tour](https://www.arcgis.com/home/item.html?id=ad2bac28c99e44cbbd78dbe34da543e7), [Tourism Regions](https://www.arcgis.com/home/item.html?id=9eea658939714ad49ece41160486c1ab) | Service-backed stops. The offline text preview exercises stop selection, captions, coordinates and navigation with synthetic records. |
+| Map Tour | [Frontier Trails](https://www.arcgis.com/home/item.html?id=065a97f77e964c66b0bcae1fc5a1d1bd) | The web map embeds its point layer in Web Mercator. Rehearse navigation with synthetic WGS84 stops. Check reprojection and source IDs separately before using published records. |
+| Map Series | [KyFromAbove Elevation](https://www.arcgis.com/home/item.html?id=57c751fc499c4adfb8598717459446ba), [KyFromAbove Imagery](https://www.arcgis.com/home/item.html?id=362729de6b93443bab8318daeec2cf6f) | Each opens with an image. The planners discover eight and seven subsequent web maps respectively, in published order. Rendering and media fidelity need browser checks. |
+| Experience Builder | [Incorporated Cities](https://www.arcgis.com/home/item.html?id=1e83d73efbf949a29e1bab3e3155f365), [Hunting & Fishing Sites](https://www.arcgis.com/home/item.html?id=13a3425c4ebb4239aa00c49753dbcf5d), [Wastewater Mapping](https://www.arcgis.com/home/item.html?id=176eb140550a457399be2e4d5f1cb1e7), [Soils Data Viewer](https://www.arcgis.com/home/item.html?id=b2655d5f23354df68090ea1526087fed), [Adventure Tourism](https://www.arcgis.com/home/item.html?id=ddd2e7ecfb7249daabf186dcd405e1b9) | Each config declares one web map and binds it to its map widget. Inspect the widget-generated and other sources before selecting a workflow to port. |
+| Experience Builder | [KyFromAbove Explorer](https://www.arcgis.com/home/item.html?id=50d5ecb703f448ec8459e4b40062ad72), [KyFromAbove Before & After](https://www.arcgis.com/home/item.html?id=5b66d1d8020445e091bdd24783e56b81), [Webster County Parcel Data Viewer](https://www.arcgis.com/home/item.html?id=bead2ef5b0754871941a540d638ab949) | These configs declare two, two and three web maps respectively. Each has one directly bound map. Runtime switching, comparisons and parcel queries need browser checks. |
+| Swipe | [Kentucky Before & After](https://www.arcgis.com/home/item.html?id=3572db76348143eea8ca88364a1d2bf0) | The deployed page selects one web map. Check its configured layer and swipe behavior when porting this app. |
+| Custom lookup | [County Clerk Web Mapping Application](https://www.arcgis.com/home/item.html?id=cd698d5c98b640a3b1569818ed1b6936) | The config references eight lookup IDs. The web map has ten operational layer entries. Trace an actual lookup through the UI and its data before migrating it. |
+
+Fetch only the selected entry page and configuration, serialize requests, and stop on HTTP 429 or a publisher outage. Keep cached inputs and converted output in disposable scratch outside the checkout. Run retries locally and remove scratch after the run. Esri publishes source for the two classic story templates. [Map Tour source and license](https://github.com/Esri/storymap-tour) · [Map Series source and license](https://github.com/Esri/storymap-series)
+
+To exercise a Map Tour with cached inputs, use its published web map ID, stop-layer ID, title, introduction flag and field names. The runner creates its own synthetic stops, invokes the conversion CLI and drives the generated controls in offline Chromium. It reports conversion and browser milliseconds, verified states, external request count and model token counts. The navigation test covers the text preview. Map drawing, media, live records and Honua service delivery require separate checks.
+
+```sh
+npm ci --prefix tests/real_apps/readers
+(cd tests/real_apps/readers && npx playwright-core install chromium)
+node tests/real_apps/readers/map-tour.cjs "$PAGE" "$MAP" "$ITEM" "$LAYER" "$TITLE" "$INTRO" "$NAME" "$CAPTION"
+```
+
+Three other Kentucky listings cover distinct service cases.
+
+| Catalog entry | Qualification scope |
+| --- | --- |
+| [Kentucky river boundary polygons](https://opengisdata.ky.gov/datasets/mississippi-river-and-ohio-river-polygon-kentucky-border/about) | CC0 polygons. Read back GeoParquet with an independent reader and compare every ID, attribute and polygon footprint. A live service import needs a separate check. |
+| [Kentucky topographic web map](https://opengisdata.ky.gov/maps/799053a02d3b4c9286b3f26033e24407/about) | Four basemap layers, zero operational features. Review the tile services before fetching assets. |
+| [Kentucky landslides listing](https://opengisdata.ky.gov/maps/446f2e3c3b7140f18f11ba946c8290fb/about) | The item points to a MapServer with five leaf layers covering point, line and polygon geometry. Check the publisher’s terms before importing records. |
 
 The pinned Portland chart, Connecticut towns map and Philadelphia Wi-Fi finder below provide source-available app candidates with links to code and data provenance.
 

@@ -105,7 +105,7 @@ def test_map_viewer_layer_links_resolve_on_original_portal(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize(
-    "kind,suffix", [("maps", "/about"), ("apps", "/explore"), ("maps", "")]
+    "kind,suffix", [("maps", "/about"), ("apps", "/explore"), ("datasets", "/about"), ("maps", "")]
 )
 @pytest.mark.parametrize("override", [None, "https://city.example/portal"])
 def test_hub_link_uses_item_api_without_fetching_host(

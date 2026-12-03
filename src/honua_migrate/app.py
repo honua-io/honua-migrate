@@ -14,6 +14,8 @@ from .app_run import AppExecutor, app_command, code_migrate_command
 from .app_snapshot import content_snapshot_command
 from .app_content import content_convert_command, skill_export_command
 from .code.python.app import python_app
+from .experience import experience_command
+from .map_tour import tour_preview_command
 from .contracts import EXIT_APPLY_REFUSED, EXIT_UNAVAILABLE, MigrationError
 from .runs.cli import (
     apply_resume_command,
@@ -73,6 +75,7 @@ def _discover_service_apps() -> None:
 register_executor("app", lambda _: AppExecutor())
 cli_app.command("app")(app_command)
 plan_app.command("create")(plan_create_command)
+plan_app.command("experience")(experience_command)
 plan_app.command("show")(unavailable("plan show"))
 plan_app.command("verify")(verify_plan_command)
 content_app.command("migrate")(unavailable("content migrate"))
@@ -80,6 +83,7 @@ content_app.command("convert")(content_convert_command)
 content_app.command("snapshot")(content_snapshot_command)
 skill_app.command("export")(skill_export_command)
 code_app.command("migrate")(code_migrate_command)
+code_app.command("map-tour-preview")(tour_preview_command)
 code_app.add_typer(python_app, name="python")
 apply_app.command("plan")(unavailable("apply plan", apply=True))
 apply_app.command("run")(apply_run_command)

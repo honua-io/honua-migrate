@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
@@ -15,8 +16,16 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 import typer
 
-from .app_plan import ITEM, SERVICE, SKIP, hub_item_id, map_viewer_layers
+from .app_plan import (
+    ITEM,
+    SERVICE,
+    SKIP,
+    PortalDeployment,
+    hub_item_id,
+    map_viewer_layers,
+)
 from .embedded_map import embed_item, materialize_embed
+from .map_tour import tour_options
 from .published_metadata import read_body
 from .services.geoservices_rest import _safe_url
 
@@ -130,12 +139,27 @@ def resolved_app(app: str, source: Path | None, *, native: bool = True):
                 raise typer.BadParameter("App page was empty.")
             assets = PageAssets()
             try:
-                assets.feed(body.decode("utf-8-sig"))
+                page = body.decode("utf-8-sig")
+                assets.feed(page)
                 assets.close()
-            except (ValueError, UnicodeError) as exc:
+            except (AssertionError, ValueError) as exc:
                 raise typer.BadParameter(
                     "Supply the UTF-8 app page or its source checkout."
                 ) from exc
+            if (
+                not parts.query
+                and not parts.fragment
+                and (options := tour_options(page))
+            ):
+                # Item discovery only. The deployment has additional presentation settings.
+                item = (options.get("appid") or options["webmap"]).lower()
+                yield (
+                    PortalDeployment(
+                        item, "sha256:" + hashlib.sha256(body).hexdigest()
+                    ),
+                    None,
+                )
+                return
             frames = {
                 urljoin(url, src)
                 for src in assets.frames
