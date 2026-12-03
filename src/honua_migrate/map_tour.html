@@ -49,17 +49,21 @@ const next = document.getElementById("next");
 const pins = [...document.querySelectorAll(".stop")];
 const svg = document.querySelector("svg");
 const leaders = document.getElementById("leaders");
+let lastWidth = 0;
 function positionPins() {
-  const scale = svg.getScreenCTM()?.a;
-  if (!scale) return;
+  const width = svg.getBoundingClientRect().width;
+  if (!width || width === lastWidth) return;
+  lastWidth = width;
+  const scale = width / 960;
   const radius = 12 / scale;
   const spacing = radius * 2 + 3 / scale;
+  let height = 520;
   function cell(a, b) {
     return Math.floor(a / spacing) + "," + Math.floor(b / spacing);
   }
   const centers = new Map();
   function fits(a, b) {
-    if (a < radius || b < radius || a > 960-radius || b > 520-radius) return false;
+    if (a < radius || b < radius || a > 960-radius || b > height-radius) return false;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         const nearby = centers.get(cell(a + dx*spacing, b + dy*spacing)) || [];
@@ -84,12 +88,16 @@ function positionPins() {
           break search;
         }
       }
-      if (cx !== x || cy !== y) {
-        const line = document.createElementNS(svg.namespaceURI, "line");
-        for (const [key,value] of Object.entries({x1:x,y1:y,x2:cx,y2:cy})) line.setAttribute(key, value);
-        line.setAttribute("vector-effect", "non-scaling-stroke");
-        leaders.append(line);
+      // A crowded map can exhaust the nearby positions on a small screen.
+      if (cx === x && cy === y) {
+        height += spacing;
+        cx = Math.max(radius, Math.min(960-radius, x));
+        cy = height - radius;
       }
+      const line = document.createElementNS(svg.namespaceURI, "line");
+      for (const [key,value] of Object.entries({x1:x,y1:y,x2:cx,y2:cy})) line.setAttribute(key, value);
+      line.setAttribute("vector-effect", "non-scaling-stroke");
+      leaders.append(line);
     }
     const key = cell(cx, cy);
     if (!centers.has(key)) centers.set(key, []);
@@ -98,6 +106,7 @@ function positionPins() {
     pin.querySelector("circle").setAttribute("r",radius);
     pin.querySelector("text").setAttribute("y",4 / scale);
   }
+  svg.setAttribute("viewBox", "0 0 960 " + height);
 }
 positionPins();
 new ResizeObserver(positionPins).observe(svg);
