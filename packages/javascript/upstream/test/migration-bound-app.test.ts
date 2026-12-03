@@ -138,7 +138,7 @@ it("retains ArcGIS core when another ArcGIS package can need it", () => {
   expect(result.holds.join(" ")).toContain("package.json");
 });
 
-it("binds two filtered Embed overlays only when the complete shell and all bindings match", () => {
+it.each(["", '<meta name="viewport" content="width=device-width,initial-scale=1">'])("binds the complete Embed shell with all overlay bindings (%s)", (viewport) => {
   const layers = ["category=1", "category=2"].map((where, i) => ({
     source: url,
     title: `Group ${i}`,
@@ -146,7 +146,7 @@ it("binds two filtered Embed overlays only when the complete shell and all bindi
     where,
   }));
   const html =
-    '<!doctype html><meta charset="utf-8"><title>City sites</title>' +
+    `<!doctype html><meta charset="utf-8">${viewport}<title>City sites</title>` +
     "<style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}</style>" +
     '<iframe title="Source map" src="https://city.maps.arcgis.com/apps/Embed/index.html?webmap=0123456789abcdef0123456789abcdef"></iframe>\n' +
     '<script type="application/json" id="honua-embed-map">' +

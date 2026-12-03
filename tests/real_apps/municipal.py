@@ -13,6 +13,7 @@ import requests
 from boundary import record_import_failure
 from formats import published_snapshot
 from honua_migrate.published_metadata import read_json
+from honua_migrate.services import sdk_import
 from honua_migrate.timing import timed
 from run import JS, enable_test_reads, engine_env
 from scratch import QualificationBlocked, disposable_server, qualify
@@ -73,6 +74,9 @@ def compare_download(case):
         params={"f": "json", "where": "1=1", "returnIdsOnly": "true"},
     )
     ids = published_ids(source)
+    oid = source.get("objectIdFieldName")
+    if not isinstance(oid, str) or not oid:
+        raise QualificationBlocked("Source object ID field is unavailable.")
     result = {"sourceRecords": len(ids)}
     url = case.get("file_url")
     params = None
@@ -96,7 +100,7 @@ def compare_download(case):
         if doc["type"] != "FeatureCollection":
             raise ValueError("Expected GeoJSON")
         rows = doc["features"]
-        file_ids = {row["properties"][source["objectIdFieldName"]] for row in rows}
+        file_ids = {row["properties"][oid] for row in rows}
         crs = doc.get("crs", {}).get("properties", {}).get("name")
         if crs in {"EPSG:3857", "EPSG:4326"}:
             result["downloadCrs"] = crs
@@ -108,7 +112,7 @@ def compare_download(case):
         )
     except (requests.RequestException, ValueError, KeyError, TypeError):
         result["downloadComparison"] = "unavailable"
-    return result, ids
+    return result, ids, oid
 
 
 def verify_target_ids(query, headers, expected, report):
@@ -183,9 +187,96 @@ def verify_target_ids(query, headers, expected, report):
         offset = end
 
 
+def generated_patch(path):
+    return path.is_file() and path.stat().st_size > 0
+
+
+def municipal_qualified(report):
+    source_count = report.get("sourceComparison", {}).get("sourceRecords", 0)
+    stages = report.get("verificationStages", {})
+    comparison = report.get("comparison", {})
+    model = report.get("model")
+    if not (
+        all(
+            type(report.get(key)) is int
+            for key in (
+                "cliExit",
+                "targetRecords",
+                "missingTargetIds",
+                "unexpectedTargetIds",
+                "targetIdPages",
+            )
+        )
+        and report["cliExit"] == 0
+        and report.get("patchGenerated") is True
+        and isinstance(model, dict)
+        and all(
+            type(model.get(key)) is int and model[key] >= 0
+            for key in (
+                "invocations",
+                "completedTurns",
+                "inputTokens",
+                "cachedInputTokens",
+                "outputTokens",
+            )
+        )
+        and report.get("importState") == "succeeded"
+        and report.get("metadataGaps") == []
+        and type(source_count) is int
+        and source_count >= 2
+        and report.get("targetRecords") == source_count
+        and report.get("missingTargetIds") == 0
+        and report.get("unexpectedTargetIds") == 0
+        and report.get("targetIdPages", 0) >= min(2, source_count)
+        and all(
+            stages.get(step) == "passed"
+            for step in ("patch", "install", "build", "browser")
+        )
+        and comparison.get("status") == "passed"
+        and type(comparison.get("verifiedQueries")) is int
+    ):
+        return False
+    checks = report.get("browserChecks", {})
+    baseline = checks.get("baseline", {})
+    native = checks.get("honua-native", {})
+    if baseline.get("stage") != "passed" or native.get("stage") != "passed":
+        return False
+    expected_counts = (
+        baseline.get("devices", {}).get("desktop", {}).get("overlayCounts")
+    )
+    total_queries = 0
+    for device in ("desktop", "mobile"):
+        counts = baseline.get("devices", {}).get(device, {}).get("overlayCounts")
+        result = native.get("devices", {}).get(device, {})
+        native_counts = result.get("overlayCounts")
+        if (
+            not isinstance(counts, list)
+            or len(counts) != 2
+            or not all(type(count) is int and count > 0 for count in counts)
+            or sum(counts) != source_count
+            or counts != expected_counts
+            or not isinstance(native_counts, list)
+            or not all(type(count) is int for count in native_counts)
+            or native_counts != counts
+            or type(result.get("verifiedQueries")) is not int
+            or result["verifiedQueries"] < len(counts)
+        ):
+            return False
+        total_queries += result["verifiedQueries"]
+    return total_queries == comparison["verifiedQueries"]
+
+
 def run(args, out, report):
     case = CASES[args.sample]
-    report["sourceComparison"], source_ids = compare_download(case)
+    report.update(applyAttempts=0, discoveryRetries=0, humanEdits=0, firstPass=False)
+    if args.sample != "raleigh-art":
+        report["stage"] = "prerequisites"
+        try:
+            sdk_import.executable()
+        except sdk_import.SdkImportError as error:
+            raise QualificationBlocked(str(error)) from error
+    report["stage"] = "source"
+    report["sourceComparison"], source_ids, source_oid = compare_download(case)
     times = report["timingsSeconds"]
     target = f"http://127.0.0.1:{args.port}"
     report["stage"] = "discovery"
@@ -202,6 +293,7 @@ def run(args, out, report):
                 args.mode,
             ]
             discovery = out / entry
+            report["discoveryRetries"] = len(attempts)
             attempt = subprocess.run([*cmd, "--output", discovery])
             attempts[entry] = {"exit": attempt.returncode}
             if attempt.returncode:
@@ -290,10 +382,16 @@ def run(args, out, report):
                     + json.dumps(module.as_uri())
                     + ";\nawait verifyGarden("
                     + json.dumps(str(out))
+                    + ", "
+                    + json.dumps(
+                        {"oid": source_oid, "ids": sorted(map(str, source_ids))}
+                    )
                     + ");\n"
                 )
                 argv.extend(["--browser-probe", probe, "--compare-browser"])
             env = engine_env(out)
+            report["applyAttempts"] += 1
+            report["model"] = None  # Only the CLI receipt can account for this attempt.
             with subprocess.Popen(argv, env=env) as proc:
                 try:
                     deadline = time.monotonic() + 480
@@ -315,7 +413,7 @@ def run(args, out, report):
                         proc.kill()
                         proc.wait()
         report["cliExit"] = proc.returncode
-        report["patchGenerated"] = (dest / "app.patch").is_file()
+        report["patchGenerated"] = generated_patch(dest / "app.patch")
         metrics = dest / "app-metrics.json"
         if metrics.is_file():
             values = json.loads(metrics.read_text())
@@ -359,8 +457,19 @@ def run(args, out, report):
             raise QualificationBlocked(
                 "Source and target browser comparison did not pass."
             )
-    report.update(stage="complete", status="partial")
-    return 10
+    passed = municipal_qualified(report)
+    report.update(
+        stage="complete",
+        status="passed" if passed else "partial",
+        firstPass=(
+            passed
+            and report["applyAttempts"] == 1
+            and report["discoveryRetries"] == 0
+            and all(value == 0 for value in report["model"].values())
+            and report["humanEdits"] == 0
+        ),
+    )
+    return 0 if passed else 10
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import json
 import runpy
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import responses
@@ -19,6 +20,17 @@ with pytest.MonkeyPatch.context() as imports:
 
     runner = runpy.run_path(str(harness / "run.py"))
     repair = runpy.run_path(str(harness / "repair.py"))
+
+
+def test_service_prerequisite_failure_avoids_publisher_requests(monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(
+        municipal, "compare_download", lambda _: pytest.fail("publisher access")
+    )
+    report = {}
+    with pytest.raises(municipal.QualificationBlocked, match="honua-migrate-import"):
+        municipal.run(SimpleNamespace(sample="seattle-p-patch"), tmp_path, report)
+    assert report["stage"] == "prerequisites" and report["applyAttempts"] == 0
 
 
 @pytest.mark.parametrize(
@@ -83,6 +95,123 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
         == report["unexpectedTargetIds"]
         == int(mutation == "replace-id")
     )
+
+
+@pytest.mark.parametrize(
+    ("path", "replacement"),
+    [
+        ((), None),
+        (("metadataGaps",), ["service.fullExtent"]),
+        (("missingTargetIds",), 1),
+        (("unexpectedTargetIds",), 1),
+        (("targetRecords",), 2),
+        (("targetIdPages",), 1),
+        (("targetIdPages",), None),
+        (("missingTargetIds",), False),
+        (("targetRecords",), 3.0),
+        (
+            ("browserChecks", "honua-native", "devices", "mobile", "overlayCounts"),
+            [2, True],
+        ),
+        (
+            ("browserChecks", "honua-native", "devices", "mobile", "overlayCounts"),
+            [2.0, 1.0],
+        ),
+        (("cliExit",), 10),
+        (("model",), None),
+        (("model", "inputTokens"), None),
+        (("patchGenerated",), False),
+        (("comparison", "verifiedQueries"), 0),
+        (("comparison", "verifiedQueries"), None),
+        (("comparison", "status"), "different"),
+        (("verificationStages", "browser"), "unverified"),
+        (("browserChecks", "baseline", "devices", "mobile", "overlayCounts"), []),
+        (("browserChecks", "honua-native", "devices", "mobile", "verifiedQueries"), 0),
+        (
+            ("browserChecks", "honua-native", "devices", "desktop", "overlayCounts"),
+            [1, 2],
+        ),
+    ],
+)
+def test_municipal_qualification_requires_full_service_and_browser_evidence(
+    path, replacement
+):
+    report = garden_report()
+    if path:
+        section = report
+        for key in path[:-1]:
+            section = section[key]
+        section[path[-1]] = replacement
+    assert municipal.municipal_qualified(report) is (not path)
+
+
+def test_municipal_requires_nonempty_patch(tmp_path):
+    patch = tmp_path / "app.patch"
+    assert not municipal.generated_patch(patch)
+    patch.touch()
+    assert not municipal.generated_patch(patch)
+    patch.write_text("diff --git a/map.js b/map.js\n")
+    assert municipal.generated_patch(patch)
+
+
+def garden_report():
+    return {
+        "cliExit": 0,
+        "metadataGaps": [],
+        "importState": "succeeded",
+        "sourceComparison": {"sourceRecords": 3},
+        "targetRecords": 3,
+        "targetIdPages": 2,
+        "missingTargetIds": 0,
+        "unexpectedTargetIds": 0,
+        "comparison": {"status": "passed", "verifiedQueries": 4},
+        "patchGenerated": True,
+        "model": dict.fromkeys(
+            (
+                "inputTokens",
+                "cachedInputTokens",
+                "outputTokens",
+                "invocations",
+                "completedTurns",
+            ),
+            0,
+        ),
+        "verificationStages": dict.fromkeys(
+            ("patch", "install", "build", "browser"), "passed"
+        ),
+        "browserChecks": {
+            phase: {
+                "stage": "passed",
+                "devices": {
+                    device: {"overlayCounts": [2, 1], "verifiedQueries": reads}
+                    for device in ("desktop", "mobile")
+                },
+            }
+            for phase, reads in (("baseline", 0), ("honua-native", 2))
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("desktop", "mobile", "queries"),
+    [
+        ([3], [3], 1),
+        ([99, 99], [99, 99], 2),
+        ([2, 1], [1, 2], 2),
+        ([2, 1], [2, 1], 1),
+    ],
+)
+def test_municipal_qualification_rejects_internally_matched_bad_counts(
+    desktop, mobile, queries
+):
+    report = garden_report()
+    for phase, browser in report["browserChecks"].items():
+        for device, counts in (("desktop", desktop), ("mobile", mobile)):
+            browser["devices"][device]["overlayCounts"] = counts
+            if phase == "honua-native":
+                browser["devices"][device]["verifiedQueries"] = queries
+    report["comparison"]["verifiedQueries"] = 2 * queries
+    assert not municipal.municipal_qualified(report)
 
 
 def test_browser_failure_report_preserves_only_bounded_diagnostics(

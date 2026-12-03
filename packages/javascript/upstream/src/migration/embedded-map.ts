@@ -1,6 +1,6 @@
 // The source resolver emits this exact single-map document. Other pages keep their own UI.
 const shell =
-  /^<!doctype html><meta charset="utf-8"><title>([^<]*)<\/title><style>html,body,iframe\{margin:0;width:100%;height:100%;border:0;display:block\}<\/style><iframe title="Source map" src="https:\/\/(?:www\.arcgis\.com|[a-z0-9-]+\.maps\.arcgis\.com)\/apps\/Embed\/index\.html\?[^"<>]+"><\/iframe>\n<script type="application\/json" id="honua-embed-map">([^<]+)<\/script>\n$/i;
+  /^<!doctype html><meta charset="utf-8">(?:<meta name="viewport" content="width=device-width,initial-scale=1">)?<title>([^<]*)<\/title><style>html,body,iframe\{margin:0;width:100%;height:100%;border:0;display:block\}<\/style><iframe title="Source map" src="https:\/\/(?:www\.arcgis\.com|[a-z0-9-]+\.maps\.arcgis\.com)\/apps\/Embed\/index\.html\?[^"<>]+"><\/iframe>\n<script type="application\/json" id="honua-embed-map">([^<]+)<\/script>\n$/i;
 
 type Binding = { serviceId: string; layerId: number };
 type Overlay = { source: string; title: string; fields: [string, string][] };
@@ -124,6 +124,7 @@ async function addOverlay(spec) {
       marker.on("add",() => {
         marker.getElement().setAttribute("aria-label",name);
         marker.getElement().dataset.overlay = spec.title;
+        marker.getElement().dataset.objectId = String(id);
       });
       marker.bindPopup(() => popup(name,spec.fields,attrs)).addTo(group);
     }

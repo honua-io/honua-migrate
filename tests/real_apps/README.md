@@ -43,7 +43,7 @@ The pinned Portland chart, Connecticut towns map and Philadelphia Wi-Fi finder b
 
 ## Run deployed municipal apps
 
-Give the runner a case name. It tries the public city page first and records the entry point that discovered the reviewed service. Cambridge, Philadelphia and Seattle require a disposable Honua deployment for the service import. Raleigh requires GDAL with Parquet support for the catalog snapshot. Pass `--output` to save a content-free summary.
+Give the runner a case name. It tries the public city page first and records the entry point that discovered the reviewed service. Cambridge, Philadelphia and Seattle require a disposable Honua deployment and the pinned .NET import helper `honua-migrate-import` on `PATH` for the service import. Raleigh requires GDAL with Parquet support for the catalog snapshot. Pass `--output` to save a content-free summary.
 
 When the published field schema differs, the summary counts case changes in field names, missing or additional fields, ambiguous matches and differences in schema properties. The metadata verdict checks exact field names. Field names and values stay in scratch.
 
@@ -58,7 +58,7 @@ Cambridge’s Map Viewer link identifies the Community Gardens layer. Compare th
 
 Philadelphia’s Vue app specifies its Wi-Fi layer with a literal query URL. Try the public page first, then the pinned app source. Check the download IDs, the import and published field definitions. Report UI verification separately. [Public finder](https://www.phila.gov/wifi/) · [Pinned app source and license](https://github.com/CityOfPhiladelphia/wifi-finder/tree/eb8ff2add456d38e56b8d9878781acb748593d21) · [Wi-Fi dataset and terms](https://opendataphilly.org/datasets/free-wifi/)
 
-Seattle’s embedded web map shows two filtered overlays of one service. Compare the download with the service, import the shared layer once, and check each overlay’s membership, popup, zoom, reset and layer controls. [Public garden map](https://www.seattle.gov/neighborhoods/p-patch-gardening/map-of-gardens) · [City web map](https://www.arcgis.com/home/item.html?id=73a5e4bb473440e28778c4915851d7ed) · [P-Patch dataset and terms](https://data-seattlecitygis.opendata.arcgis.com/datasets/SeattleCityGIS::p-patch-1)
+Seattle’s embedded web map shows two filtered overlays of one service. Compare the download with the service, import the shared layer once, and read the published feature IDs across page boundaries. Project the publisher’s coordinates independently and check that every marker in each overlay paints at its expected position, including colocated markers. Check overlay membership, popups, zoom and layer controls with desktop clicks and mobile taps. [Public garden map](https://www.seattle.gov/neighborhoods/p-patch-gardening/map-of-gardens) · [City web map](https://www.arcgis.com/home/item.html?id=73a5e4bb473440e28778c4915851d7ed) · [P-Patch dataset and terms](https://data-seattlecitygis.opendata.arcgis.com/datasets/SeattleCityGIS::p-patch-1)
 
 Raleigh’s published web map identifies the municipal art inventory. Compare the publisher’s GeoJSON with service IDs and coordinates, read back the GeoParquet snapshot and its service metadata, and request attachment counts only. [City collection](https://raleighnc.gov/arts/services/municipal-art-collection) · [Published web map](https://www.arcgis.com/home/item.html?id=7bfb2fd16afc4fbbae5ce4ca39c7a89d) · [City inventory and terms](https://www.arcgis.com/home/item.html?id=4d4e7ef8231743c58d7823d481cc7b6c)
 

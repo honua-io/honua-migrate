@@ -815,6 +815,7 @@ def test_embed_reuses_binding_and_preserves_overlay_configuration(monkeypatch):
     with app_source.resolved_app(page, None) as (name, checkout):
         assert name == item
         html = (checkout / "index.html").read_text()
+        assert '<meta name="viewport" content="width=device-width,initial-scale=1">' in html
         cfg = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])
         assert len({layer["source"] for layer in cfg["layers"]}) == 1
         assert [layer["where"] for layer in cfg["layers"]] == ["kind=1", "kind=2"]

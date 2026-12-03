@@ -5,11 +5,76 @@ import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 import { checkPaintedMarker } from "../scripts/marker-paint.cjs";
+import { checkGardenMarkers, gardenMember, gardenPredicates } from "../scripts/municipal-browser.mjs";
 import { baselineDigest, sha256, validateInputs, verifyImportedApp } from "../scripts/verify-imported-app.mjs";
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
+
+test("garden qualification binds filters to the publisher and distinguishes identical labels by ID", () => {
+  const url = "https://services.arcgis.com/ZOyb2t4B0UYuYNYH/arcgis/rest/services/P_Patch/FeatureServer/0";
+  const published = { operationalLayers: ["P Patch", "P Patch - SHA Site"].map((title, i) => ({
+    title, url, layerDefinition: { definitionExpression: "flag=" + i },
+  })) };
+  const layers = published.operationalLayers.map(s => ({title:s.title, source:s.url, where:s.layerDefinition.definitionExpression}));
+  assert.deepEqual(gardenPredicates(published, {layers}), ["flag=0", "flag=1"]);
+  assert.throws(() => gardenPredicates(published, {layers:layers.map((s,i) => ({...s,where:layers[1-i].where}))}));
+  const members = [1, 2].map(id => [gardenMember({OBJECTID:id, NAME:"Shared"}, "OBJECTID")]);
+  assert.deepEqual(members[0], [gardenMember({objectid:"1", name:"Shared"}, "OBJECTID")]);
+  assert.notDeepEqual(members, [...members].reverse());
+  assert.throws(() => gardenMember({NAME:"Shared"}, "OBJECTID"));
+});
+
+test("garden proof rejects displaced and unpainted unsampled features, including overlapping markers", async () => {
+  const page = await browser.newPage({viewport:{width:512,height:512}, deviceScaleFactor:2});
+  // A 180-degree-wide extent fits at zoom 2. Two distinct overlays share one point.
+  const points = [{"1":[0,0], "2":[45,0]}, {"3":[0,0]}];
+  const markup = [[1,"P Patch",256], [2,"P Patch",384], [3,"P Patch - SHA Site",256]]
+    .map(([id, name, x]) => `<path data-overlay="${name}" data-object-id="${id}" d="M${x-5} 251h10v10h-10z"/>`).join("");
+  try {
+    await page.setContent('<style>*{margin:0}#map{width:512px;height:512px}</style><svg id="map">' + markup + '</svg>');
+    const verify = () => checkGardenMarkers(page, [-90,-45,90,45], points, button => button.click());
+    await verify();
+    const unsampled = page.locator('[data-object-id="2"]');
+    await unsampled.evaluate(el => el.setAttribute("transform","translate(100 0)"));
+    await assert.rejects(verify, /projected publisher coordinates/);
+    await unsampled.evaluate(el => el.removeAttribute("transform"));
+    for (const id of [2,3]) {
+      const marker = page.locator('[data-object-id="' + id + '"]');
+      await marker.evaluate(el => el.style.opacity = "0");
+      await assert.rejects(verify, /visibly paint/);
+      await marker.evaluate(el => el.style.removeProperty("opacity"));
+    }
+    assert.equal(await page.locator("[data-proof-group]").count(), 0);
+  } finally { await page.close(); }
+});
+
+test("garden proof checks initial paint before zooming out to an offscreen feature", async () => {
+  const page = await browser.newPage({viewport:{width:512,height:512}});
+  try {
+    await page.setContent(`<style>*{margin:0}button{position:fixed;top:0;left:0}button+button{left:8em}</style>
+      <svg id="map" width="512" height="512">
+        <path data-overlay="P Patch" data-object-id="1" d="M251 251h10v10h-10z"/>
+        <path data-overlay="P Patch - SHA Site" data-object-id="2" d="M-5 251h10v10h-10z"/>
+      </svg><button>Zoom out</button><button>Zoom in</button>`);
+    await page.evaluate(() => {
+      const map = document.querySelector("#map"), far = map.lastElementChild;
+      const setZoom = initial => {
+        map.classList.toggle("initial", initial);
+        far.setAttribute("transform", initial ? "translate(683)" : "translate(469)");
+      };
+      const [out, into] = document.querySelectorAll("button");
+      out.onclick = () => setZoom(false);
+      into.onclick = () => setZoom(true);
+      setZoom(true);
+    });
+    const verify = () => checkGardenMarkers(page, [-90,-45,90,45], [{"1":[0,0]}, {"2":[150,0]}], button => button.click());
+    await verify();
+    await page.addStyleTag({content:'.initial [data-object-id="1"] {opacity:0}'});
+    await assert.rejects(verify, /visibly paint/);
+  } finally { await page.close(); }
+});
 
 test("a clickable transparent map layer fails visible-marker readback", async () => {
   const page = await browser.newPage();

@@ -161,7 +161,8 @@ def materialize_embed(url, item, root):
         "<", r"\u003c"
     )
     (root / "index.html").write_text(
-        '<!doctype html><meta charset="utf-8"><title>'
+        '<!doctype html><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1"><title>'
         + html.escape(meta["title"])
         + "</title><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}</style>"
         '<iframe title="Source map" src="'
