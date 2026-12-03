@@ -25,8 +25,11 @@ To exercise a Map Tour with cached inputs, use its published web map ID, stop-la
 ```sh
 npm ci --prefix tests/real_apps/readers
 (cd tests/real_apps/readers && npx playwright-core install chromium)
+node tests/real_apps/readers/map-tour.cjs --synthetic
 node tests/real_apps/readers/map-tour.cjs "$PAGE" "$MAP" "$ITEM" "$LAYER" "$TITLE" "$INTRO" "$NAME" "$CAPTION"
 ```
+
+Use `--synthetic` to generate the source page, web map and stops locally. Both forms sample the same marker with its layer shown, hidden and restored at desktop and phone widths. At phone width the runner also clicks every marker and compares the selected record with the source. Screenshots stay in memory.
 
 Three other Kentucky listings cover distinct service cases.
 

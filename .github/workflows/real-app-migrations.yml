@@ -58,6 +58,7 @@ jobs:
       - shell: bash -el {0}
         run: |
           python -m pip install -e .
+          node tests/real_apps/readers/map-tour.cjs --synthetic
           python tests/real_apps/formats.py --browser --app-browser
       - name: Compare municipal GeoParquet snapshots with their published metadata
         if: github.event.repository.private && github.event_name != 'pull_request'

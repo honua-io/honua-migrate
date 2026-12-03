@@ -21,6 +21,8 @@ honua-migrate code map-tour-preview "$PAGE" --web-map "$MAP" --web-map-id "$ITEM
 
 Open the generated HTML in the delivery browser. Check the visible map, click a numbered marker, verify its caption and use the controls to return. For real stops, check data rights, export completeness, order, projection and IDs against the published layer. Exercise the full map and media before reporting app parity. For a Map Series, inspect `mapSeriesEntries` in the app plan for the order and active media of each view. The plan’s `portalDocumentDigests` and `serviceMetadataDigests` bind the portal and service metadata actually fetched during discovery to that review.
 
+To check the Map Tour converter offline, run `node tests/real_apps/readers/map-tour.cjs --synthetic` from the migration repo. Install the browser dependencies as described in `tests/real_apps/README.md`.
+
 For an Experience Builder deployment, resolve its published `config.json` against the page’s declared document base. Run `honua-migrate plan experience "$CONFIG"` on the cached file. Match each portal and item ID to its direct map widgets. Review unbound web maps, widget-generated sources and unresolved bindings before choosing a source to import. Verify each widget interaction separately in the browser.
 
 For a city page containing one ArcGIS Embed viewer, start with the public page. Native mode can generate the embedded map from a Web Map with simple point symbols and field popups. Import a shared service once and verify each overlay’s filter, membership and popup separately. Replay zoom, reset and layer controls. Report the scope of the converted viewer and any outstanding basemap, labels or search settings.
