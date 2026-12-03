@@ -11,7 +11,7 @@ Use matching preview builds of `honua-migrate` and `honua-js-migrate`. The Pytho
 
 Supply a checkout, a GitHub repository or pinned tree URL, or a standalone HTML app URL. For a deployed app with local dependencies, supply its checkout with `--source ./app`. A Portal item URL, a Map Viewer link with `?layers=`, or an ArcGIS Hub link containing `/maps/<item-id>`, `/apps/<item-id>` or `/datasets/<item-id>` discovers services. A custom Hub hostname uses ArcGIS Online for item lookup by default. Supply `--portal` for an Enterprise item. Supply the app checkout to convert its JavaScript. Choose the target and a new workspace outside the checkout.
 
-When a classic Map Tour has an empty portal configuration, check the deployed page for a literal web map and stop-layer settings. Cache the page and web map outside the checkout. Identify the published title and caption fields, including their case. For a text-only navigation rehearsal, supply ordered WGS84 EsriJSON points with unique object IDs and mark synthetic records explicitly.
+When a classic Map Tour has an empty portal configuration, check the deployed page for a literal web map and stop-layer settings. Cache the page and web map outside the checkout. Identify the published title and caption fields, including their case. Supply ordered WGS84 EsriJSON points with unique object IDs. For an offline basemap, pass local WGS84 GeoJSON polygons with `--boundaries` and credit the data sources with `--attribution`. Use `--synthetic-stops` only for synthetic records.
 
 ```sh
 honua-migrate code map-tour-preview "$PAGE" --web-map "$MAP" --web-map-id "$ITEM" \
@@ -19,7 +19,7 @@ honua-migrate code map-tour-preview "$PAGE" --web-map "$MAP" --web-map-id "$ITEM
   --synthetic-stops --output "$SCRATCH/tour.html"
 ```
 
-Replay stop selection, captions, coordinates and return navigation offline. For real stops, check data rights, export completeness, order, projection and IDs against the published layer. Exercise the full map and media before reporting app parity. For a Map Series, inspect `mapSeriesEntries` in the app plan for the order and active media of each view. The plan’s `portalDocumentDigests` and `serviceMetadataDigests` bind the portal and service metadata actually fetched during discovery to that review.
+Open the generated HTML in the delivery browser. Check the visible map, click a numbered marker, verify its caption and use the controls to return. For real stops, check data rights, export completeness, order, projection and IDs against the published layer. Exercise the full map and media before reporting app parity. For a Map Series, inspect `mapSeriesEntries` in the app plan for the order and active media of each view. The plan’s `portalDocumentDigests` and `serviceMetadataDigests` bind the portal and service metadata actually fetched during discovery to that review.
 
 For an Experience Builder deployment, resolve its published `config.json` against the page’s declared document base. Run `honua-migrate plan experience "$CONFIG"` on the cached file. Match each portal and item ID to its direct map widgets. Review unbound web maps, widget-generated sources and unresolved bindings before choosing a source to import. Verify each widget interaction separately in the browser.
 

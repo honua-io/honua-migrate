@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$title</title>
+<style>
+:root { color-scheme: light; font-family: "Segoe UI", Arial, sans-serif; color: #17332e; background: #f6f5ef }
+* { box-sizing: border-box }
+body { margin: 0; border-top: 6px solid #15483e }
+main { max-width: 1500px; padding: clamp(18px,4vw,66px); margin: auto }
+h1,h2 { font-family: Georgia, serif; font-weight: normal; line-height: 1.08; margin: 0 }
+h1 { font-size: clamp(36px,4.5vw,74px); letter-spacing: -.045em; margin: 0 0 .5em }
+h2 { font-size: clamp(28px,3vw,44px); margin-bottom: .5em }
+section { display: grid; grid-template-columns: minmax(0,1.85fr) minmax(265px,1fr); background: #fff; border: 1px solid #cbd5c8; border-radius: 10px; overflow: hidden }
+figure { margin: 0; display: flex; flex-direction: column; justify-content: center; background: #e3eade; padding: 12px; min-width: 0 }
+svg { width: 100%; height: auto; display: block }
+.boundaries path { fill: #f7f6e5; stroke: #a0b6a3; stroke-width: 1; stroke-linejoin: round }
+.stop { cursor: pointer }
+#leaders { stroke: #435b50; stroke-width: 1; pointer-events: none }
+.stop circle { vector-effect: non-scaling-stroke; fill: #196752; stroke: white; stroke-width: 2 }
+.stop text { fill: white; font: bold var(--pin-font, 10px) Arial, sans-serif; text-anchor: middle; pointer-events: none }
+.stop.selected circle { fill: #b64220; stroke-width: 3 }
+figcaption { margin: 0 8px; font-size: 12px; color: #43584b }
+aside { padding: clamp(20px,2.5vw,42px); display: flex; flex-direction: column; min-width: 0 }
+label, .provenance { font-size: 13px; font-weight: 600 }
+select,button { font: inherit; color: inherit; border: 1px solid #8c9f96; border-radius: 5px; padding: 9px 12px; background: white }
+select { width: 100%; margin: 6px 0 22px }
+article p { line-height: 1.5; overflow-wrap: anywhere }
+#location { font-variant-numeric: tabular-nums; color: #51685f; font-size: 14px }
+nav { display: flex; gap: 10px; margin-top: auto; padding-top: 18px }
+button { cursor: pointer }
+#next { background: #174a3d; color: white }
+button:disabled { opacity: .45; cursor: default }
+:focus-visible { outline: 3px solid #b64220; outline-offset: 2px }
+@media (max-width:750px) { section { grid-template-columns: 1fr } main { padding: 18px } }
+</style></head>
+<body><main><h1>$title</h1>
+<section aria-label="Tour"><figure><svg viewBox="0 0 960 520" role="img" aria-label="Map of tour stops">
+<g class="boundaries">$shapes</g><g id="leaders" aria-hidden="true"></g><g id="markers">$markers</g>
+</svg><figcaption>$attribution</figcaption></figure>
+<aside><label for="stops">Tour stops</label><select id="stops"></select>
+<article aria-live="polite"><h2></h2><p id="description"></p><p id="location"></p></article>
+<nav aria-label="Tour navigation"><button id="previous">Previous</button><button id="next">Next</button></nav>
+</aside></section><p class="provenance">$provenance</p></main>
+<script type="application/json" id="records">$records</script>
+<script>
+const rows = JSON.parse(document.getElementById("records").textContent);
+const select = document.getElementById("stops");
+const previous = document.getElementById("previous");
+const next = document.getElementById("next");
+const pins = [...document.querySelectorAll(".stop")];
+const svg = document.querySelector("svg");
+const leaders = document.getElementById("leaders");
+function positionPins() {
+  const scale = svg.getScreenCTM()?.a;
+  if (!scale) return;
+  const radius = 12 / scale;
+  const spacing = radius * 2 + 3 / scale;
+  function cell(a, b) {
+    return Math.floor(a / spacing) + "," + Math.floor(b / spacing);
+  }
+  const centers = new Map();
+  function fits(a, b) {
+    if (a < radius || b < radius || a > 960-radius || b > 520-radius) return false;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const nearby = centers.get(cell(a + dx*spacing, b + dy*spacing)) || [];
+        if (nearby.some(([px, py]) => Math.hypot(px-a, py-b) < spacing)) return false;
+      }
+    }
+    return true;
+  }
+  leaders.replaceChildren();
+  svg.style.setProperty("--pin-font", String(11 / scale) + "px");
+  for (const pin of pins) {
+    const x = Number(pin.dataset.x), y = Number(pin.dataset.y);
+    let cx = x, cy = y;
+    // Keep close stops tappable. A leader connects each displaced label to its location.
+    if (!fits(x, y)) {
+      search: for (let ring = 1; ring <= 12; ring++) {
+        for (let step = 0; step < 8 * ring; step++) {
+          const angle = 2 * Math.PI * step / (8 * ring);
+          const a = x + ring * spacing * Math.cos(angle), b = y + ring * spacing * Math.sin(angle);
+          if (!fits(a, b)) continue;
+          cx = a; cy = b;
+          break search;
+        }
+      }
+      if (cx !== x || cy !== y) {
+        const line = document.createElementNS(svg.namespaceURI, "line");
+        for (const [key,value] of Object.entries({x1:x,y1:y,x2:cx,y2:cy})) line.setAttribute(key, value);
+        line.setAttribute("vector-effect", "non-scaling-stroke");
+        leaders.append(line);
+      }
+    }
+    const key = cell(cx, cy);
+    if (!centers.has(key)) centers.set(key, []);
+    centers.get(key).push([cx,cy]);
+    pin.setAttribute("transform", "translate(" + cx + " " + cy + ")");
+    pin.querySelector("circle").setAttribute("r",radius);
+    pin.querySelector("text").setAttribute("y",4 / scale);
+  }
+}
+positionPins();
+new ResizeObserver(positionPins).observe(svg);
+for (const [id, name] of rows) select.add(new Option(name, id));
+function show(index) {
+  const [,name,description,location] = rows[index];
+  select.selectedIndex = index;
+  document.querySelector("h2").textContent = name;
+  document.getElementById("description").textContent = description;
+  document.getElementById("location").textContent = location || "Introduction";
+  previous.disabled = index === 0;
+  next.disabled = index === rows.length - 1;
+  for (const pin of pins) pin.classList.toggle("selected", Number(pin.dataset.index) === index);
+}
+for (const pin of pins) pin.onclick = () => show(Number(pin.dataset.index));
+select.onchange = () => show(select.selectedIndex);
+previous.onclick = () => show(select.selectedIndex - 1);
+next.onclick = () => show(select.selectedIndex + 1);
+show(0);
+</script></body></html>

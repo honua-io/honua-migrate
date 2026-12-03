@@ -19,7 +19,7 @@ async function run() {
     const features = [
       { attributes: { ID: 31, [nameField]: "Welcome", [captionField]: "Starting point" }, geometry: intro === "true" ? null : { x: -83, y: 36 } },
       { attributes: { ID: 7, [nameField]: "First stop", [captionField]: "<p>First &amp; second</p>" }, geometry: { x: -84, y: 37 } },
-      { attributes: { ID: 99, [nameField]: "Last stop", [captionField]: "Final caption" }, geometry: { x: -85, y: 38 } },
+      { attributes: { ID: 99, [nameField]: "Last stop", [captionField]: "Final caption" }, geometry: { x: -84.00001, y: 37.00001 } },
     ];
     await fs.writeFile(points, JSON.stringify({
       geometryType: "esriGeometryPoint", spatialReference: { wkid: 4326 },
@@ -54,6 +54,9 @@ async function run() {
       assert.equal(await selector.inputValue(), id);
       assert.equal(await page.getByRole("heading", { level: 2 }).textContent(), heading);
       assert.equal(await page.locator("#location").textContent(), location);
+      const selected = page.locator(".stop.selected title");
+      if (location === "Introduction") assert.equal(await selected.count(), 0);
+      else assert.equal(await selected.textContent(), heading);
     }
     const startingLocation = intro === "true" ? "Introduction" : "36, -83";
     await checkStop("31", "Welcome", startingLocation);
@@ -62,15 +65,28 @@ async function run() {
     await checkStop("7", "First stop", "37, -84");
     assert.equal(await page.locator("#description").textContent(), "First & second");
     await selector.selectOption("99");
-    await checkStop("99", "Last stop", "38, -85");
+    await checkStop("99", "Last stop", "37.00001, -84.00001");
     assert.ok(await next.isDisabled());
     await previous.click();
     await checkStop("7", "First stop", "37, -84");
     await previous.click();
     await checkStop("31", "Welcome", startingLocation);
+    const map = await page.getByRole("img", { name: "Map of tour stops" }).boundingBox();
+    assert.ok(map && map.width > 0 && map.height > 0);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.waitForFunction(() => document.querySelector(".stop circle").getBoundingClientRect().width >= 23.9);
+    for (const index of [1, 2]) {
+      const marker = page.locator('.stop[data-index="' + index + '"] circle');
+      await marker.scrollIntoViewIfNeeded();
+      const bounds = await marker.boundingBox();
+      assert.ok(bounds.width >= 23.9 && bounds.height >= 23.9);
+      await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      if (index === 1) await checkStop("7", "First stop", "37, -84");
+      else await checkStop("99", "Last stop", "37.00001, -84.00001");
+    }
     assert.equal(errors, 0);
     assert.equal(externalRequests, 0);
-    Object.assign(report, { verifiedStates: 5, externalRequests, browserMs: Math.round(performance.now() - browserStart) });
+    Object.assign(report, { verifiedStates: 7, externalRequests, browserMs: Math.round(performance.now() - browserStart) });
   } finally {
     try {
       if (browser) await browser.close();

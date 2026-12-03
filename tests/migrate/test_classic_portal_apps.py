@@ -298,3 +298,51 @@ def test_embedded_collection_compared_with_export(preview):
     assert run() != 0 and not output.exists()
     feature["geometry"]["x"] = -84.0
     assert run() == 0 and output.exists()
+
+
+def test_offline_map_draws_boundary_holes_and_labeled_pins(preview, tmp_path):
+    _, _, run, output = preview
+    shell = [[-86, 36], [-82, 36], [-82, 38], [-86, 36]]
+    hole = [[-85, 36.2], [-84, 36.2], [-84, 36.4], [-85, 36.2]]
+    boundary = tmp_path / "outline.geojson"
+    boundary.write_text(
+        json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "geometry": {"type": "Polygon", "coordinates": [shell, hole]},
+                    }
+                ],
+            }
+        )
+    )
+    assert run("--boundaries", str(boundary), "--attribution", "Maps & Co") == 0
+    page = output.read_text()
+    assert 'fill-rule="evenodd"' in page and "Z M" in page
+    assert "<title>Test</title><circle" in page
+    assert "<figcaption>Maps &amp; Co</figcaption>" in page
+
+
+def test_embedded_web_mercator_matches_wgs84_export(preview):
+    layer, data, run, _ = preview
+    embedded = deepcopy(data)
+    embedded["spatialReference"] = {"wkid": 102100, "latestWkid": 3857}
+    embedded["features"][0]["geometry"] = {
+        "x": -9350837.226634981,
+        "y": 4439106.787250586,
+    }
+    layer["featureCollection"] = {
+        "layers": [
+            {
+                "layerDefinition": {
+                    "geometryType": "esriGeometryPoint",
+                    "objectIdField": "FID",
+                    "fields": [{"name": "Label"}, {"name": "Notes"}],
+                },
+                "featureSet": embedded,
+            }
+        ]
+    }
+    assert run() == 0

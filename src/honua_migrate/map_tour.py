@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import html
 import json
+import math
 import re
 from html.parser import HTMLParser
+from importlib.resources import files
 from pathlib import Path
+from string import Template
 
 import typer
 
@@ -154,10 +157,13 @@ def _text(value):
     return "".join(parser.parts).strip()
 
 
-def _stops(points, intro, name_field, caption_field):
+def _stops(points, intro, name_field, caption_field, *, embedded=False):
+    wkid = points["spatialReference"]["wkid"]
+    mercator_ids = (3857, 102100, 102113)
+    projected = embedded and wkid in mercator_ids
     if (
         points["geometryType"] != "esriGeometryPoint"
-        or points["spatialReference"].get("wkid") != 4326
+        or (wkid != 4326 and not projected)
         or points.get("exceededTransferLimit")
     ):
         raise ValueError
@@ -177,11 +183,19 @@ def _stops(points, intro, name_field, caption_field):
         if not (i == 0 and intro):
             geom = feature["geometry"]
             x, y = geom["x"], geom["y"]
-            if (
-                geom.get("spatialReference", {"wkid": 4326}).get("wkid") != 4326
-                or not all(type(n) in (float, int) for n in (x, y))
-                or not (-180 <= x <= 180 and -90 <= y <= 90)
-            ):
+            local_wkid = geom.get("spatialReference", {"wkid": wkid}).get("wkid")
+            if not all(type(n) in (float, int) for n in (x, y)):
+                raise ValueError
+            if projected:
+                if local_wkid not in mercator_ids or not all(
+                    -20037509 <= n <= 20037509 for n in (x, y)
+                ):
+                    raise ValueError
+                x = math.degrees(x / 6378137)
+                y = math.degrees(math.atan(math.sinh(y / 6378137)))
+            elif local_wkid != 4326:
+                raise ValueError
+            if not (-180 <= x <= 180 and -90 <= y <= 90):
                 raise ValueError
             coordinates = ", ".join(
                 str(int(n)) if n == int(n) else str(n) for n in (y, x)
@@ -193,6 +207,69 @@ def _stops(points, intro, name_field, caption_field):
     if len(stops) <= int(intro):
         raise ValueError
     return stops
+
+
+def _boundary_polygons(path):
+    if path is None:
+        return []
+    boundaries = []
+    for feature in json.loads(path.read_bytes())["features"]:
+        geometry = feature["geometry"]
+        if geometry["type"] == "Polygon":
+            polygons = [geometry["coordinates"]]
+        elif geometry["type"] == "MultiPolygon":
+            polygons = geometry["coordinates"]
+        else:
+            raise ValueError
+        for polygon in polygons:
+            for ring in polygon:
+                if len(ring) < 4 or ring[0] != ring[-1]:
+                    raise ValueError
+                for x, y, *_ in ring:
+                    if not (-180 <= x <= 180 and -90 <= y <= 90):
+                        raise ValueError
+            boundaries.append(polygon)
+    return boundaries
+
+
+def _map_drawing(stops, polygons):
+    positions = []
+    for index, (_, title, _, location) in enumerate(stops):
+        if location:
+            y, x = map(float, location.split(", "))
+            positions.append((index, title, x, y))
+    coords = [(x, y) for _, _, x, y in positions]
+    coords.extend(
+        (p[0], p[1]) for polygon in polygons for ring in polygon for p in ring
+    )
+    west, east = min(p[0] for p in coords), max(p[0] for p in coords)
+    south, north = min(p[1] for p in coords), max(p[1] for p in coords)
+    lon_scale = max(0.01, math.cos(math.radians((north + south) / 2)))
+    scale = min(
+        850 / max(0.01, (east - west) * lon_scale), 440 / max(0.01, north - south)
+    )
+
+    def project(x, y):
+        return 480 + (x - (west + east) / 2) * lon_scale * scale, 260 - (
+            y - (north + south) / 2
+        ) * scale
+
+    shapes = []
+    for polygon in polygons:
+        paths = []
+        for ring in polygon:
+            points = " ".join("%.2f,%.2f" % project(p[0], p[1]) for p in ring)
+            paths.append(f"M{points}Z")
+        shapes.append(f'<path d="{" ".join(paths)}" fill-rule="evenodd"/>')
+    markers = []
+    for number, (index, title, x, y) in enumerate(positions, start=1):
+        cx, cy = project(x, y)
+        label = html.escape(title)
+        markers.append(
+            f'<g class="stop" data-index="{index}" data-x="{cx:.2f}" data-y="{cy:.2f}" transform="translate({cx:.2f} {cy:.2f})">'
+            f'<title>{label}</title><circle r="11"/><text y="4">{number}</text></g>'
+        )
+    return "".join(shapes), "".join(markers)
 
 
 def tour_preview_command(
@@ -220,9 +297,19 @@ def tour_preview_command(
         "--synthetic-stops",
         help="Label this rehearsal as using synthetic stop records.",
     ),
+    boundaries: Path | None = typer.Option(
+        None,
+        "--boundaries",
+        exists=True,
+        dir_okay=False,
+        help="Local WGS84 GeoJSON polygon boundaries for the offline map.",
+    ),
+    attribution: str = typer.Option(
+        "", "--attribution", help="Visible source credit for the map and stops."
+    ),
     output: Path = typer.Option(..., "--output"),
 ) -> None:
-    """Build a local, text-only navigation preview for a classic Esri Map Tour."""
+    """Build a standalone offline map and navigation preview for a classic Esri Map Tour."""
     try:
         options = tour_options(page.read_text(encoding="utf-8-sig"))
         if (
@@ -288,10 +375,20 @@ def tour_preview_command(
                 **feature_set,
                 "objectIdFieldName": definition["objectIdField"],
             }
-            if export["objectIdFieldName"] != embedded[
-                "objectIdFieldName"
-            ] or stops != _stops(embedded, intro, name_field, caption_field):
+            expected = _stops(embedded, intro, name_field, caption_field, embedded=True)
+            if export["objectIdFieldName"] != embedded["objectIdFieldName"] or len(
+                stops
+            ) != len(expected):
                 raise ValueError
+            for actual, original in zip(stops, expected):
+                if actual[:3] != original[:3] or bool(actual[3]) != bool(original[3]):
+                    raise ValueError
+                if actual[3] and any(
+                    abs(float(a) - float(b)) > 1e-9
+                    for a, b in zip(actual[3].split(","), original[3].split(","))
+                ):
+                    raise ValueError
+        shapes, markers = _map_drawing(stops, _boundary_polygons(boundaries))
     except (
         OSError,
         ValueError,
@@ -312,31 +409,16 @@ def tour_preview_command(
         else "Operator-supplied stop export"
     )
     records = json.dumps(stops, ensure_ascii=True).replace("<", r"\u003c")
-    page_body = f"""<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
-<main><h1>{title}</h1><p>{provenance}</p><label>Tour stops <select id="stops"></select></label>
-<article aria-live="polite"><h2></h2><p id="description"></p><p id="location"></p></article>
-<button id="previous">Previous</button> <button id="next">Next</button></main>
-<script type="application/json" id="records">{records}</script>
-<script>
-const rows = JSON.parse(document.getElementById("records").textContent);
-const select = document.getElementById("stops");
-const previous = document.getElementById("previous");
-const next = document.getElementById("next");
-for (const [id, name] of rows) select.add(new Option(name, id));
-function show(index) {{
-  const [,name,description,location] = rows[index];
-  select.selectedIndex = index;
-  document.querySelector("h2").textContent = name;
-  document.getElementById("description").textContent = description;
-  document.getElementById("location").textContent = location || "Introduction";
-  previous.disabled = index === 0;
-  next.disabled = index === rows.length - 1;
-}}
-select.onchange = () => show(select.selectedIndex);
-previous.onclick = () => show(select.selectedIndex - 1);
-next.onclick = () => show(select.selectedIndex + 1);
-show(0);
-</script></html>"""
+    template = (
+        files("honua_migrate").joinpath("map_tour.html").read_text(encoding="utf-8")
+    )
+    page_body = Template(template).substitute(
+        title=title,
+        provenance=provenance,
+        records=records,
+        shapes=shapes,
+        markers=markers,
+        attribution=html.escape(attribution),
+    )
     write_new_artifact(output, page_body)
     typer.echo(f"Navigation preview created with {len(stops)} records.")
