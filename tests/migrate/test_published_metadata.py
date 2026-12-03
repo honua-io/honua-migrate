@@ -457,6 +457,25 @@ def test_empty_display_field_requires_explicit_public_readback(target):
     assert calls == [{"displayField": "", "suppressDisplayField": True}]
 
 
+@pytest.mark.parametrize("key", ["hasZ", "hasM"])
+@pytest.mark.parametrize("source", [None, False, True])
+@pytest.mark.parametrize("target", [None, False, True])
+def test_public_readback_preserves_dimension_declarations(key, source, target):
+    def layer(declaration):
+        return {"layer": {} if declaration is None else {key: declaration}}
+
+    expected = [] if source == target else [f"layer.{key}"]
+    assert published_metadata.metadata_gaps(layer(source), layer(target)) == expected
+
+
+@pytest.mark.parametrize("malformed", [None, 0, 1, "false"])
+def test_public_readback_rejects_invalid_dimension_declarations(malformed):
+    invalid = {"layer": {"hasM": malformed}}
+    omitted = {"layer": {}}
+    for source, target in ((invalid, omitted), (omitted, invalid), (invalid, invalid)):
+        assert published_metadata.metadata_gaps(source, target) == ["layer.hasM"]
+
+
 @pytest.mark.parametrize("unexpected", [{"name": "other"}, {"name": "id"}])
 def test_public_readback_detects_added_or_duplicate_fields(unexpected):
     fields = [{"name": "id"}, {"name": "label"}]

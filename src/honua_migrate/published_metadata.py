@@ -311,15 +311,26 @@ def field_differences(source: list, target: list) -> dict[str, Any]:
     }
 
 
+_DIMENSION_FLAGS = frozenset({"hasZ", "hasM"})
+
+
 def metadata_gaps(source: dict, target: dict) -> list[str]:
     gaps = []
     for scope, properties in source.items():
-        for key, value in properties.items():
+        keys = set(properties)
+        if scope == "layer":
+            keys.update(_DIMENSION_FLAGS.intersection(target[scope]))
+        for key in keys:
             # Importing creates a new edit history. The sidecar records the publisher's revision.
             if scope == "layer" and key == "editingInfo":
                 continue
-            actual = target[scope].get(key)
-            if key == "fields" and isinstance(value, list) and isinstance(actual, list):
+            value, actual = properties.get(key), target[scope].get(key)
+            if scope == "layer" and key in _DIMENSION_FLAGS:
+                # Declarations can be omitted on both sides or published as the same boolean.
+                same = isinstance(value, bool) and actual is value
+            elif (
+                key == "fields" and isinstance(value, list) and isinstance(actual, list)
+            ):
                 same = not any(field_differences(value, actual).values())
             elif scope == "layer" and key == "displayField" and value == "":
                 same = actual == ""
