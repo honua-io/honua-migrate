@@ -221,10 +221,11 @@ export async function checkGardenMarkers(page, extent, points, activate, observe
       }
       visible.push(rect.index);
     }
-    observe({initialZoom:initial, zoom:level, inView:visible.length, empty, displaced,
-      maxHorizontalPixels:Math.ceil(maxHorizontal), maxVerticalPixels:Math.ceil(maxVertical)});
+    const view = {initialZoom:initial, zoom:level, inView:visible.length, empty, displaced,
+      maxHorizontalPixels:Math.ceil(maxHorizontal), maxVerticalPixels:Math.ceil(maxVertical)};
+    observe(view);
     assert(empty === 0 && displaced === 0, "Marker must appear at the projected publisher coordinates");
-    if (visible.length) await checkPaintedMarkers(page, paths, visible);
+    if (visible.length) await checkPaintedMarkers(page, paths, visible, paint => observe({...view, paint}));
     return allInside;
   }
   let level = initial;

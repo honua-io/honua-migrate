@@ -34,12 +34,24 @@ test("garden proof rejects displaced and unpainted unsampled features, including
     .map(([id, name, x]) => `<path data-overlay="${name}" data-object-id="${id}" d="M${x-5} 251h10v10h-10z"/>`).join("");
   try {
     await page.setContent('<style>*{margin:0}#map{width:512px;height:512px}</style><svg id="map">' + markup + '</svg>');
-    const verify = () => checkGardenMarkers(page, [-90,-45,90,45], points, button => button.click());
+    let lastView;
+    const verify = () => checkGardenMarkers(page, [-90,-45,90,45], points, button => button.click(), view => { lastView = view; });
     await verify();
     const unsampled = page.locator('[data-object-id="2"]');
     await unsampled.evaluate(el => el.setAttribute("transform","translate(100 0)"));
     await assert.rejects(verify, /projected publisher coordinates/);
     await unsampled.evaluate(el => el.removeAttribute("transform"));
+    await page.evaluate(() => {
+      const controls = document.createElement("aside");
+      controls.id = "controls";
+      controls.style.cssText = "position:absolute;left:370px;top:244px;width:30px;height:28px;background:white";
+      document.body.append(controls);
+    });
+    await assert.rejects(verify, /visibly paint/);
+    assert.equal(lastView.paint.failed, 1);
+    assert.equal(lastView.paint.coverage.controls, 1);
+    await page.locator("#controls").evaluate(node => node.remove());
+    await verify();
     for (const id of [2,3]) {
       const marker = page.locator('[data-object-id="' + id + '"]');
       await marker.evaluate(el => el.style.opacity = "0");

@@ -36,8 +36,15 @@ export function convertEmbeddedMap(
   const literal = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${match[1]}</title><style>
-html,body,#map{height:100%;margin:0}body{font:16px system-ui}#controls{position:absolute;top:10px;right:10px;z-index:900;background:white;border-radius:4px}#controls button,#controls label{display:block;padding:.5rem}#credit,#status{position:absolute;z-index:900;bottom:0;background:white}#status:empty,#credit:empty{display:none}#status{bottom:2em}.leaflet-popup-content th{text-align:left;padding-right:.7em}
-</style></head><body><main id="map"></main><aside id="controls"></aside><div id="credit"></div><div id="status" role="alert"></div>
+html,body{height:100%;margin:0}body{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;font:16px system-ui}
+#controls{grid-row:1;display:flex;align-items:center;flex-wrap:wrap;gap:.25rem}
+#controls button,#controls label{padding:.5rem}#controls label{display:block}
+#controls .leaflet-control-zoom{display:flex;float:none;margin:0 auto 0 0}
+#layers{flex-basis:100%;max-height:30vh;overflow:auto}
+#map{grid-row:2;min-height:0;min-width:0}footer{grid-row:3;display:flex;justify-content:space-between;flex-wrap:wrap;font-size:.8rem}
+footer .leaflet-control-attribution{margin-left:auto}#status{grid-row:4}
+.leaflet-popup-content th{text-align:left;padding-right:.7em}
+</style></head><body><aside id="controls"></aside><main id="map"></main><footer><span id="credit"></span></footer><div id="status" role="alert"></div>
 <script type="module">
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -46,10 +53,12 @@ const config = ${literal(config)};
 const client = new HonuaClient({baseUrl:${literal(target)},transport:"grpc-web"});
 const [west,south,east,north] = config.extent;
 const bounds = [[south,west],[north,east]];
-const map = L.map("map",{zoomControl:config.zoom,scrollWheelZoom:config.scroll,maxZoom:22,minZoom:0}).fitBounds(bounds);
+const map = L.map("map",{zoomControl:config.zoom,scrollWheelZoom:config.scroll,maxZoom:22,minZoom:0});
 document.querySelector("#map").setAttribute("aria-label",config.title);
 document.querySelector("#credit").textContent = config.credit;
 const controls = document.querySelector("#controls");
+if (map.zoomControl) controls.append(map.zoomControl.getContainer());
+if (map.attributionControl) document.querySelector("footer").append(map.attributionControl.getContainer());
 function button(text,action) {
   const element = document.createElement("button");
   element.textContent = text;
@@ -70,6 +79,8 @@ if (config.legend) {
   toggle.setAttribute("aria-expanded","false");
   controls.append(legend);
 }
+map.fitBounds(bounds);
+new ResizeObserver(() => map.invalidateSize({animate:false})).observe(map.getContainer());
 function popup(title,fields,attrs) {
   const article = document.createElement("article");
   const heading = document.createElement("h2");
