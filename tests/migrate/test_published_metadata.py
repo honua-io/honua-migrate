@@ -325,6 +325,47 @@ def test_empty_hosted_metadata_is_absent_only_if_optional():
         published_metadata.authored(LAYER, True, None)
 
 
+@responses.activate
+def test_multilayer_review_reads_shared_publisher_metadata_once_per_review(monkeypatch):
+    target = "https://honua.example"
+    destination = target + "/rest/services/roads/FeatureServer"
+    monkeypatch.setenv("HONUA_API_KEY", "destination-only")
+    bindings = {f"{ROOT}/{n}": {"serviceId": "roads", "layerId": n} for n in (3, 7)}
+    for root in (ROOT, destination):
+        responses.get(root, json={"description": "Survey", "hasMetadata": True})
+        responses.get(root + "/info/iteminfo", json=CARD)
+        responses.get(root + "/info/metadata", body=XML)
+        for n in (3, 7):
+            layer = f"{root}/{n}"
+            details = {
+                "id": n,
+                "name": f"Roads {n}",
+                "fields": [FIELD],
+                "hasMetadata": True,
+            }
+            responses.get(layer, json=details)
+            responses.get(layer + "/iteminfo", json=CARD)
+            responses.get(layer + "/metadata", body=XML)
+    responses.get(destination, json={"description": "Changed", "hasMetadata": True})
+
+    records, gaps = published_metadata.review_publications(bindings, target)
+    assert gaps == ["service.description"]
+    assert [entry["gaps"] for entry in records.values()] == [[], gaps]
+    for root, count in ((ROOT, 1), (destination, 2)):
+        for suffix in ("?f=json", "/info/iteminfo?f=json", "/info/metadata"):
+            responses.assert_call_count(root + suffix, count)
+    source_calls = [c for c in responses.calls if c.request.url.startswith(ROOT)]
+    assert all("X-API-Key" not in c.request.headers for c in source_calls)
+    assert len(source_calls) == 9
+
+    responses.replace(
+        responses.GET, ROOT, json={"description": "Changed", "hasMetadata": True}
+    )
+    _, gaps = published_metadata.review_publications(bindings, target)
+    assert gaps == []
+    responses.assert_call_count(ROOT + "?f=json", 2)
+
+
 @pytest.mark.parametrize("served", [True, False])
 @responses.activate
 def test_only_public_readback_clears_renderer_gap(served, monkeypatch):
@@ -340,7 +381,7 @@ def test_only_public_readback_clears_renderer_gap(served, monkeypatch):
     layer = {"name": "Roads", "fields": [FIELD], "drawingInfo": RENDERER}
     applied = []
 
-    def read_layer(url, headers=None):
+    def read_layer(url, headers=None, *, service_reader=None):
         if url == LAYER:
             assert headers is None
             return {}, layer
@@ -518,7 +559,7 @@ def test_service_edits_need_a_reviewed_dedicated_binding_and_public_readback(
     responses.add_callback(responses.PUT, renderer_path, callback=edit)
     layer = {"name": "Roads", "copyrightText": "Publisher", "drawingInfo": RENDERER}
 
-    def read(url, headers=None):
+    def read(url, headers=None, *, service_reader=None):
         if url == LAYER:
             return {"serviceDescription": "Survey roads"}, layer
         result = {"name": "Roads"}

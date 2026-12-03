@@ -424,7 +424,7 @@ def test_reviewed_run_supplies_published_identity(
         },
     )
 
-    def published(url, headers=None):
+    def published(url, headers=None, *, service_reader=None):
         assert (
             url == ROOT + "/7"
             or url == TARGET + "/rest/services/Public/roads/FeatureServer/96"

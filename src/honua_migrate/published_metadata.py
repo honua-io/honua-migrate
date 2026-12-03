@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from email.utils import parsedate_to_datetime
+from functools import cache
 import json
 import os
 import re
@@ -178,7 +180,20 @@ def authored(prefix: str, metadata_flag, headers) -> dict:
     return result
 
 
-def published_layer(url: str, headers=None) -> tuple[dict, dict]:
+def _published_service(url: str, headers=None) -> dict:
+    service = read_json(url, params={"f": "json"}, headers=headers)
+    if not any(k in service for k in SERVICE_KEYS):
+        raise MigrationError(
+            "Published service or layer metadata is incomplete.",
+            exit_code=EXIT_REMOTE_ERROR,
+        )
+    service.update(authored(url + "/info", service.get("hasMetadata"), headers))
+    return service
+
+
+def published_layer(
+    url: str, headers=None, *, service_reader: Callable[[str], dict] | None = None
+) -> tuple[dict, dict]:
     match = re.fullmatch(
         r"(.+/(?:FeatureServer|MapServer))/(\d+)", _safe_url(url), re.I
     )
@@ -187,11 +202,14 @@ def published_layer(url: str, headers=None) -> tuple[dict, dict]:
             "Supply a published feature or map service layer URL.",
             exit_code=EXIT_INPUT_ERROR,
         )
-    service = read_json(match[1], params={"f": "json"}, headers=headers)
+    service = (
+        service_reader(match[1])
+        if service_reader
+        else _published_service(match[1], headers)
+    )
     layer = read_json(url, params={"f": "json"}, headers=headers)
     if (
-        not any(k in service for k in SERVICE_KEYS)
-        or type(layer.get("id")) is not int
+        type(layer.get("id")) is not int
         or layer["id"] != int(match[2])
         or not layer.get("name")
         or not isinstance(layer.get("fields"), list)
@@ -205,7 +223,6 @@ def published_layer(url: str, headers=None) -> tuple[dict, dict]:
             "Published service or layer metadata is incomplete.",
             exit_code=EXIT_REMOTE_ERROR,
         )
-    service.update(authored(match[1] + "/info", service.get("hasMetadata"), headers))
     layer.update(authored(url, layer.get("hasMetadata"), headers))
     return service, layer
 
@@ -552,11 +569,14 @@ def review_publications(
     gaps = set()
     key = os.environ.get("HONUA_API_KEY")
     service_counts = Counter(binding["serviceId"] for binding in bindings.values())
+    read_source_service = cache(_published_service)
     for url, binding in bindings.items():
         entry: dict[str, Any] = {"binding": binding}
         layers[url] = entry
         try:
-            source = description(*published_layer(url))
+            source = description(
+                *published_layer(url, service_reader=read_source_service)
+            )
             entry.update(source)
             service_id = quote(binding["serviceId"], safe="")
             public_path = (
