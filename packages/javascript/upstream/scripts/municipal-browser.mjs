@@ -166,7 +166,7 @@ function world([lon, lat]) {
   return [(lon + 180) / 360, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2];
 }
 
-export async function checkGardenMarkers(page, extent, points, activate) {
+export async function checkGardenMarkers(page, extent, points, activate, observe = () => {}) {
   const map = await page.locator("#map").boundingBox();
   assert(map && map.width > 0 && map.height > 0);
   const [west, south, east, north] = extent;
@@ -182,14 +182,17 @@ export async function checkGardenMarkers(page, extent, points, activate) {
   })));
   assert(expected.length > 0);
   const zoomButton = direction => page.getByRole("button", {name:"Zoom " + direction, exact:true});
+  const renderFrames = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))));
   async function zoom(direction) {
     await activate(zoomButton(direction));
+    // Leaflet schedules the start of a zoom on its next animation frame.
+    await renderFrames();
     await page.waitForFunction(() => document.querySelector(".leaflet-zoom-anim") === null);
     // Leaflet updates SVG clipping bounds on the frame after the animation.
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await renderFrames();
   }
-  let level = initial;
-  while (true) {
+  async function checkLevel(level) {
     const actual = await paths.evaluateAll(nodes => nodes.map(node => {
       const {x, y, width, height} = node.getBoundingClientRect();
       return [JSON.stringify([node.dataset.overlay, node.dataset.objectId]), {x,y,width,height}];
@@ -199,6 +202,7 @@ export async function checkGardenMarkers(page, extent, points, activate) {
     assert.equal(boxes.size, expected.length);
     let allInside = true;
     const visible = [];
+    let empty = 0, displaced = 0, maxHorizontal = 0, maxVertical = 0;
     for (const {overlay, id, position} of expected) {
       const rect = boxes.get(JSON.stringify([overlay, id]));
       assert(rect, "Publisher feature has no corresponding marker");
@@ -207,22 +211,35 @@ export async function checkGardenMarkers(page, extent, points, activate) {
       const margin = Math.min(x, y, map.width - x, map.height - y);
       if (margin < 16) allInside = false;
       if (margin < 0) continue;
-      assert(rect.width > 0 && rect.height > 0 &&
-        Math.abs(rect.x + rect.width / 2 - map.x - x) <= 2 &&
-        Math.abs(rect.y + rect.height / 2 - map.y - y) <= 2,
-        "Marker must appear at the projected publisher coordinates");
+      if (rect.width <= 0 || rect.height <= 0) empty++;
+      else {
+        const horizontal = Math.abs(rect.x + rect.width / 2 - map.x - x);
+        const vertical = Math.abs(rect.y + rect.height / 2 - map.y - y);
+        if (horizontal > 2 || vertical > 2) displaced++;
+        maxHorizontal = Math.max(maxHorizontal, horizontal);
+        maxVertical = Math.max(maxVertical, vertical);
+      }
       visible.push(rect.index);
     }
+    observe({initialZoom:initial, zoom:level, inView:visible.length, empty, displaced,
+      maxHorizontalPixels:Math.ceil(maxHorizontal), maxVerticalPixels:Math.ceil(maxVertical)});
+    assert(empty === 0 && displaced === 0, "Marker must appear at the projected publisher coordinates");
     if (visible.length) await checkPaintedMarkers(page, paths, visible);
-    if (allInside) break;
+    return allInside;
+  }
+  let level = initial;
+  while (!await checkLevel(level)) {
     assert(level > 0, "Cannot bring all publisher points inside the map");
     await zoom("out");
     level--;
   }
-  for (; level < initial; level++) await zoom("in");
+  if (level < initial) {
+    for (; level < initial; level++) await zoom("in");
+    await checkLevel(initial);
+  }
 }
 
-async function verifyTarget(page, {selectionFile, profile, activate, mark, inventory}) {
+async function verifyTarget(page, {selectionFile, profile, activate, mark, inventory, diagnostics}) {
   const {samples: selected, predicates, points, extent} = JSON.parse(await readFile(selectionFile));
   const [binding] = Object.values(JSON.parse(process.env.HONUA_MIGRATION_BINDINGS));
   const endpoint = process.env.HONUA_MIGRATION_TARGET.replace(/\/$/,"") + rpcPath;
@@ -259,8 +276,28 @@ async function verifyTarget(page, {selectionFile, profile, activate, mark, inven
     assert.equal(await page.locator("#status").textContent(), "");
     return (await markers(0).count()) && (await markers(1).count());
   });
+  mark("targetPointGeometry");
+  let compared = 0, missing = 0, outsideWgs84 = 0, maxDeltaDegrees = 0;
+  for (const read of reads) {
+    const overlay = points[predicates.indexOf(read.where)];
+    assert(overlay, "Query must use a publisher overlay predicate");
+    for (const [i, attributes] of read.features.entries()) {
+      const id = gardenMember(attributes, inventory.oid)[0];
+      const expected = overlay[id], actual = read.pointCoordinates[i];
+      if (!expected || !actual) { missing++; continue; }
+      const [x, y] = actual;
+      if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 180 || Math.abs(y) > 90) {
+        outsideWgs84++;
+        continue;
+      }
+      maxDeltaDegrees = Math.max(maxDeltaDegrees, Math.abs(x - expected[0]), Math.abs(y - expected[1]));
+      compared++;
+    }
+  }
+  diagnostics.pointGeometry = {compared, missing, outsideWgs84, maxDeltaDegrees};
+  assert(compared && !missing && !outsideWgs84, "Native point geometry must contain comparable geographic coordinates");
   mark("targetMarkerPositions");
-  await checkGardenMarkers(page, extent, points, activate);
+  await checkGardenMarkers(page, extent, points, activate, view => { diagnostics.markerPositions = view; });
   const samples = [];
   const members = [];
   for (const i of [0,1]) {
@@ -312,7 +349,7 @@ async function verifyTarget(page, {selectionFile, profile, activate, mark, inven
 export async function verifyGarden(scratch, inventory) {
   const mode = process.env.HONUA_MIGRATION_MODE;
   const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js","preview","--host","127.0.0.1","--port","4173","--strictPort"], {stdio:"ignore"});
-  let browser, profile, stage = "serve";
+  let browser, profile, diagnostics, stage = "serve";
   const results = {}, counts = {}, memberCache = new Map();
   let verifiedQueries = 0;
   const mark = value => { stage = value; };
@@ -327,6 +364,7 @@ export async function verifyGarden(scratch, inventory) {
     browser = await chromium.launch();
     for (const [name, options] of Object.entries(profiles)) {
       profile = name;
+      diagnostics = {};
       const context = await browser.newContext({...options, serviceWorkers:"block"});
       try {
         const page = await context.newPage();
@@ -334,7 +372,7 @@ export async function verifyGarden(scratch, inventory) {
         const activate = locator => options.hasTouch ? locator.tap() : locator.click();
         const selectionFile = join(scratch, "selections-" + name + ".json");
         const verify = mode === "baseline" ? verifySource : verifyTarget;
-        const {samples, members, queries = 0} = await verify(page, {selectionFile, profile, activate, memberCache, mark, sourceMapData, inventory});
+        const {samples, members, queries = 0} = await verify(page, {selectionFile, profile, activate, memberCache, mark, sourceMapData, inventory, diagnostics});
         assert.deepEqual(members.flat().map(row => row[0]).sort(), inventory.ids);
         if (results.desktop) assert.deepEqual(members, results.desktop.members);
         results[name] = {samples, members};
@@ -349,7 +387,7 @@ export async function verifyGarden(scratch, inventory) {
     await writeFile(join(scratch, mode + "-checks.json"), JSON.stringify({stage:"passed", devices:counts}));
   } catch (error) {
     const line = error.stack?.match(/municipal-browser\.mjs:(\d+)/)?.[1];
-    await writeFile(join(scratch, mode + "-checks.json"), JSON.stringify({profile,stage,line,devices:counts}));
+    await writeFile(join(scratch, mode + "-checks.json"), JSON.stringify({profile,stage,line,devices:counts,diagnostics}));
     throw error;
   } finally {
     await browser?.close();

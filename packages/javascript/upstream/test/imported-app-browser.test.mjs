@@ -50,29 +50,41 @@ test("garden proof rejects displaced and unpainted unsampled features, including
   } finally { await page.close(); }
 });
 
-test("garden proof checks initial paint before zooming out to an offscreen feature", async () => {
+test("garden proof checks initial paint and waits for an animated zoom and restoration", async () => {
   const page = await browser.newPage({viewport:{width:512,height:512}});
   try {
     await page.setContent(`<style>*{margin:0}button{position:fixed;top:0;left:0}button+button{left:8em}</style>
       <svg id="map" width="512" height="512">
-        <path data-overlay="P Patch" data-object-id="1" d="M251 251h10v10h-10z"/>
+        <path data-overlay="P Patch" data-object-id="1" d="M-5 251h10v10h-10z"/>
         <path data-overlay="P Patch - SHA Site" data-object-id="2" d="M-5 251h10v10h-10z"/>
       </svg><button>Zoom out</button><button>Zoom in</button>`);
     await page.evaluate(() => {
       const map = document.querySelector("#map"), far = map.lastElementChild;
       const setZoom = initial => {
         map.classList.toggle("initial", initial);
+        map.firstElementChild.setAttribute("transform", initial ? "translate(384)" : "translate(320)");
         far.setAttribute("transform", initial ? "translate(683)" : "translate(469)");
       };
       const [out, into] = document.querySelectorAll("button");
-      out.onclick = () => setZoom(false);
-      into.onclick = () => setZoom(true);
+      const animate = initial => requestAnimationFrame(() => {
+        map.classList.add("leaflet-zoom-anim");
+        setTimeout(() => {
+          setZoom(initial);
+          map.classList.remove("leaflet-zoom-anim");
+        }, 180);
+      });
+      out.onclick = () => animate(false);
+      into.onclick = () => animate(true);
       setZoom(true);
     });
-    const verify = () => checkGardenMarkers(page, [-90,-45,90,45], [{"1":[0,0]}, {"2":[150,0]}], button => button.click());
+    const verify = () => checkGardenMarkers(page, [-90,-45,90,45], [{"1":[45,0]}, {"2":[150,0]}], button => button.click());
     await verify();
-    await page.addStyleTag({content:'.initial [data-object-id="1"] {opacity:0}'});
+    assert(await page.locator("#map").evaluate(map => map.classList.contains("initial")));
+    const hidden = await page.addStyleTag({content:'.initial [data-object-id="1"] {opacity:0}'});
     await assert.rejects(verify, /visibly paint/);
+    await hidden.evaluate(node => node.remove());
+    await page.evaluate(() => { document.querySelectorAll("button")[1].onclick = () => {}; });
+    await assert.rejects(verify, /projected publisher coordinates/);
   } finally { await page.close(); }
 });
 

@@ -127,6 +127,10 @@ export function decodeQuery(request, response, status) {
     ...(extent ? { filterBounds: extent, polygonBounds: bounds } : {}),
     count: q.returnCountOnly ? Number(answer.count) : undefined,
     geometryCount: bounds.filter(Boolean).length,
+    pointCoordinates: answer.features.map(f => {
+      const shape = f.geometry?.shape;
+      return shape?.case === "point" ? [shape.value.x, shape.value.y] : null;
+    }),
     features: answer.features.map(f => ({
       ...(answer.objectIdFieldName && f.id !== 0n ? { [answer.objectIdFieldName]: String(f.id) } : {}),
       ...Object.fromEntries(Object.entries(f.attributes).map(([k, v]) => [k, attributeValue(v)])),

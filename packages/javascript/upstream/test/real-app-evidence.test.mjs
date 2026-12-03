@@ -41,7 +41,7 @@ test("native reads require a complete successful gRPC-Web reply to the actual re
   const count = request({ ...binding, where: "1=0", returnCountOnly: true });
   const answer = frame(0, toBinary(schemas.QueryFeaturesResponseSchema, create(schemas.QueryFeaturesResponseSchema, { count: 5n })));
   const withStatus = code => Buffer.concat([answer, frame(128, "grpc-status: " + code + "\r\n")]);
-  assert.deepEqual(decodeQuery(count, withStatus("0")), { ...binding, where: "1=0", count: 5, geometryCount: 0, features: [], data: true });
+  assert.deepEqual(decodeQuery(count, withStatus("0")), { ...binding, where: "1=0", count: 5, geometryCount: 0, pointCoordinates: [], features: [], data: true });
   assert.equal(decodeQuery(count, answer, "0").data, true);
   assert.equal(decodeQuery(request(binding), withStatus("0")).data, false);
   const filtered = wkid => request({ ...binding, spatialFilter: {
@@ -63,8 +63,11 @@ test("feature evidence preserves null, zero and integer precision", () => {
   const attrs = { HEIGHT: ["nullValue", 0], DIAMETER: ["int64Value", 0n], BIG: ["int64Value", 9007199254740993n] };
   const features = [{ attributes: Object.fromEntries(Object.entries(attrs).map(([k, [type, v]]) =>
     [k, { value: { case: type, value: v } }])) }];
+  features.push({ geometry: { shape: { case: "point", value: { x: 0, y: -10.25 } } } });
   const answer = frame(0, toBinary(schemas.QueryFeaturesResponseSchema, create(schemas.QueryFeaturesResponseSchema, { features })));
-  assert.deepEqual(decodeQuery(request, answer, "0").features, [{ HEIGHT: null, DIAMETER: 0, BIG: "9007199254740993" }]);
+  const decoded = decodeQuery(request, answer, "0");
+  assert.deepEqual(decoded.features, [{ HEIGHT: null, DIAMETER: 0, BIG: "9007199254740993" }, {}]);
+  assert.deepEqual(decoded.pointCoordinates, [null, [0, -10.25]]);
 });
 
 test("Finder needs productive reads from a verified binding that match the visible selection", () => {
