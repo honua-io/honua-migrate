@@ -6,6 +6,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { checkPaintedMarker } from "./marker-paint.cjs";
 import { decodeQuery, rpcPath } from "./real-app-evidence.mjs";
 
 const layer = "https://services.arcgis.com/ZOyb2t4B0UYuYNYH/arcgis/rest/services/P_Patch/FeatureServer/0";
@@ -147,8 +148,10 @@ async function verifyTarget(page, scratch, mark) {
     }));
     assert.deepEqual((await markers(i).evaluateAll(paths => paths.map(p => p.getAttribute("aria-label")))).sort(), rows.map(r => r[0]).sort());
     members.push(rows);
-    mark("targetPopups");
     const selectedMarker = markers(i).and(page.getByLabel(selected[i][0],{exact:true})).first();
+    mark("targetMarkerPaint");
+    await checkPaintedMarker(page, selectedMarker);
+    mark("targetPopups");
     await selectedMarker.click();
     const panel = page.locator(".leaflet-popup-content");
     samples.push(await popup(panel, "h2", "table tr"));

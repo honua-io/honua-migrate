@@ -15,9 +15,74 @@ with pytest.MonkeyPatch.context() as imports:
     harness = Path(__file__).resolve().parents[1] / "real_apps"
     imports.syspath_prepend(str(harness))
     from scratch import harness_revision
+    import municipal
 
     runner = runpy.run_path(str(harness / "run.py"))
     repair = runpy.run_path(str(harness / "repair.py"))
+
+
+@pytest.mark.parametrize(
+    ("mutation", "failure"),
+    [
+        ("none", None),
+        ("replace-id", "Target object IDs differ"),
+        ("repeat-page", "Paged target features differ"),
+        ("omit-last", "Paged target features differ"),
+        ("premature-end", "Paged target features differ"),
+        ("non-boolean", "invalid continuation flag"),
+    ],
+)
+def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, failure):
+    expected = [10, 30, 50, 70, 90]
+    ids = expected[:-1] + [91] if mutation == "replace-id" else expected
+    offsets = []
+
+    def query(url, *, headers, params):
+        assert url == "http://localhost/query"
+        assert headers == {"X-API-Key": "synthetic"}
+        if params.get("returnCountOnly") == "true":
+            return {"count": len(expected)}
+        if params.get("returnIdsOnly") == "true":
+            return {"objectIds": ids[::-1], "objectIdFieldName": "FID"}
+        assert params["orderByFields"] == "FID ASC"
+        assert params["outFields"] == "FID" and params["returnGeometry"] == "false"
+        offset, size = params["resultOffset"], params["resultRecordCount"]
+        offsets.append(offset)
+        if offset and mutation == "repeat-page":
+            offset = 0
+        records = ids[:-1] if mutation == "omit-last" else ids
+        rows = records[offset : offset + size]
+        more = offset + len(rows) < len(records)
+        if mutation == "premature-end":
+            more = False
+        if mutation == "non-boolean":
+            more = "true"
+        return {
+            "features": [{"attributes": {"FID": value}} for value in rows],
+            "exceededTransferLimit": more,
+        }
+
+    monkeypatch.setattr(municipal, "read_json", query)
+    report = {}
+
+    def verify():
+        municipal.verify_target_ids(
+            "http://localhost/query", {"X-API-Key": "synthetic"}, set(expected), report
+        )
+
+    if failure:
+        with pytest.raises(municipal.QualificationBlocked, match=failure):
+            verify()
+    else:
+        verify()
+        assert offsets == [0, 3]
+        assert report["targetIdPages"] == 2
+    assert report["targetRecords"] == 5
+    assert (
+        report["missingTargetIds"]
+        == report["unexpectedTargetIds"]
+        == int(mutation == "replace-id")
+    )
 
 
 def test_browser_failure_report_preserves_only_bounded_diagnostics(

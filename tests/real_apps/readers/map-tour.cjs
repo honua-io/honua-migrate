@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { chromium } = require("playwright-core");
+const { checkPaintedMarker } = require("../../../packages/javascript/upstream/scripts/marker-paint.cjs");
 
 async function syntheticInputs(scratch) {
   const item = "b".repeat(32);
@@ -20,46 +21,6 @@ async function syntheticInputs(scratch) {
     popupInfo: { fieldInfos: [{ fieldName: "Name" }, { fieldName: "description" }] },
   }] }));
   return [pageFile, mapFile, item, layer, title, "false"];
-}
-
-async function checkPaintedStop(page) {
-  const marker = page.locator('.stop[data-index="1"] circle');
-  const capture = async () => (await marker.screenshot({ animations: "disabled" })).toString("base64");
-  const shown = await capture();
-  const hideStops = await page.addStyleTag({ content: "#markers { opacity: 0 !important; }" });
-  let hidden;
-  try {
-    hidden = await capture();
-  } finally {
-    await hideStops.evaluate((style) => style.remove());
-  }
-  const restored = await capture();
-  const paintedFraction = await page.evaluate(async (screenshots) => {
-    const [before, withoutStops, after] = await Promise.all(screenshots.map(async (png) => {
-      const img = new Image();
-      img.src = "data:image/png;base64," + png;
-      await img.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = img.width;
-      canvas.height = img.height;
-      const context = canvas.getContext("2d");
-      context.drawImage(img, 0, 0);
-      return context.getImageData(0, 0, img.width, img.height).data;
-    }));
-    if (before.length !== withoutStops.length || before.length !== after.length) return 0;
-    function distance(a, b, i) {
-      return Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
-    }
-    let painted = 0;
-    for (let i = 0; i < before.length; i += 4) {
-      // A marker changes the same pixels twice. Allow small rasterization differences.
-      if (distance(before, withoutStops, i) > 24 && distance(after, withoutStops, i) > 24 && distance(before, after, i) <= 12) {
-        painted++;
-      }
-    }
-    return painted / (before.length / 4);
-  }, [shown, hidden, restored]);
-  assert.ok(paintedFraction >= 0.15, "The stop layer must visibly paint the sampled marker");
 }
 
 async function run() {
@@ -138,10 +99,11 @@ async function run() {
     await checkStop("31", "Welcome", startingLocation);
     const map = await page.getByRole("img", { name: "Map of tour stops" }).boundingBox();
     assert.ok(map && map.width > 0 && map.height > 0);
-    await checkPaintedStop(page);
+    const sampledMarker = page.locator('.stop[data-index="1"] circle');
+    await checkPaintedMarker(page, sampledMarker, page.locator("#markers"));
     await page.setViewportSize({ width: 320, height: 812 });
     await page.waitForFunction(() => document.querySelector("svg").viewBox.baseVal.height > 520);
-    await checkPaintedStop(page);
+    await checkPaintedMarker(page, sampledMarker, page.locator("#markers"));
     for (let index = Number(intro === "true"); index < features.length; index++) {
       const marker = page.locator('.stop[data-index="' + index + '"] circle');
       await marker.scrollIntoViewIfNeeded();

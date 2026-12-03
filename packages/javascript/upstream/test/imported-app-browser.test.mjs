@@ -4,11 +4,45 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
+import { checkPaintedMarker } from "../scripts/marker-paint.cjs";
 import { baselineDigest, sha256, validateInputs, verifyImportedApp } from "../scripts/verify-imported-app.mjs";
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
+
+test("a clickable transparent map layer fails visible-marker readback", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent('<svg width="100" height="100"><path id="marker" d="M10 10h40v40H10Z" fill="blue" /></svg><output></output>');
+    const marker = page.locator("#marker");
+    await marker.evaluate(path => {
+      path.addEventListener("click", () => { document.querySelector("output").textContent = "selected"; });
+    });
+    for (const viewport of [{ width: 1200, height: 800 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      await checkPaintedMarker(page, marker);
+      assert.equal(await marker.getAttribute("style"), null);
+      const invisible = await page.addStyleTag({ content: "#marker { opacity: 0 }" });
+      await page.locator("output").evaluate(output => { output.textContent = ""; });
+      await marker.click();
+      assert.equal(await page.locator("output").textContent(), "selected");
+      await assert.rejects(checkPaintedMarker(page, marker), /must visibly paint/);
+      const sibling = await marker.evaluateHandle(path => {
+        const other = path.cloneNode();
+        other.removeAttribute("id");
+        path.before(other);
+        return other;
+      });
+      await assert.rejects(checkPaintedMarker(page, marker), /must visibly paint/);
+      await sibling.evaluate(path => path.remove());
+      await sibling.dispose();
+      await invisible.evaluate(style => style.remove());
+    }
+  } finally {
+    await page.close();
+  }
+});
 const row = (id, name) => ({ attributes: { OBJECTID: id, NAME: name }, geometry: { x: id, y: 20 } });
 const features = [row(11, "Alpha"), row(12, "Beta")];
 const payload = (rows) => ({ features: rows, spatialReference: { wkid: 4326 }, exceededTransferLimit: false });

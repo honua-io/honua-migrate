@@ -55,12 +55,24 @@ CASES = {
 }
 
 
+def published_ids(inventory):
+    ids = inventory.get("objectIds")
+    if (
+        inventory.get("exceededTransferLimit")
+        or not isinstance(ids, list)
+        or any(type(i) is not int for i in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise QualificationBlocked("Object ID inventory is incomplete or invalid.")
+    return set(ids)
+
+
 def compare_download(case):
     source = read_json(
         case["layer"] + "/query",
         params={"f": "json", "where": "1=1", "returnIdsOnly": "true"},
     )
-    ids = set(source["objectIds"])
+    ids = published_ids(source)
     result = {"sourceRecords": len(ids)}
     url = case.get("file_url")
     params = None
@@ -96,12 +108,84 @@ def compare_download(case):
         )
     except (requests.RequestException, ValueError, KeyError, TypeError):
         result["downloadComparison"] = "unavailable"
-    return result
+    return result, ids
+
+
+def verify_target_ids(query, headers, expected, report):
+    params = {"f": "json", "where": "1=1"}
+    count = read_json(
+        query, headers=headers, params={**params, "returnCountOnly": "true"}
+    ).get("count")
+    report["targetRecords"] = count if type(count) is int else None
+    if type(count) is not int or count != len(expected):
+        raise QualificationBlocked("Target count differs from the live source.")
+    inventory = read_json(
+        query, headers=headers, params={**params, "returnIdsOnly": "true"}
+    )
+    target_ids = published_ids(inventory)
+    report["missingTargetIds"] = len(expected - target_ids)
+    report["unexpectedTargetIds"] = len(target_ids - expected)
+    if target_ids != expected:
+        raise QualificationBlocked("Target object IDs differ from the live source.")
+    oid = inventory.get("objectIdFieldName")
+    if not isinstance(oid, str) or not oid:
+        raise QualificationBlocked("Target object ID field is unavailable.")
+    # Even small city layers must exercise the same offset boundary as a client.
+    page_size = min(32, max(1, (count + 1) // 2))
+    ordered = sorted(expected)
+    offset = 0
+    report["targetIdPages"] = 0
+    while True:
+        page = read_json(
+            query,
+            headers=headers,
+            params={
+                **params,
+                "outFields": oid,
+                "returnGeometry": "false",
+                "orderByFields": oid + " ASC",
+                "resultOffset": offset,
+                "resultRecordCount": page_size,
+            },
+        )
+        rows = page.get("features")
+        if not isinstance(rows, list) or len(rows) > page_size:
+            raise QualificationBlocked("Target feature page is invalid.")
+        actual = [
+            row["attributes"].get(oid)
+            if isinstance(row, dict) and isinstance(row.get("attributes"), dict)
+            else None
+            for row in rows
+        ]
+        report["targetIdPages"] += 1
+        end = offset + len(actual)
+        if (
+            any(type(i) is not int for i in actual)
+            or actual != ordered[offset:end]
+            or (not actual and offset < count)
+        ):
+            raise QualificationBlocked(
+                "Paged target features differ from the live source."
+            )
+        more = page.get("exceededTransferLimit", False)
+        if type(more) is not bool:
+            raise QualificationBlocked(
+                "Target feature page has an invalid continuation flag."
+            )
+        if not more:
+            if end != count:
+                raise QualificationBlocked(
+                    "Paged target features differ from the live source."
+                )
+            break
+        if not actual:
+            raise QualificationBlocked("Target feature paging did not terminate.")
+        offset = end
 
 
 def run(args, out, report):
     case = CASES[args.sample]
-    report["sourceComparison"] = compare_download(case)
+    report["sourceComparison"], source_ids = compare_download(case)
     times = report["timingsSeconds"]
     target = f"http://127.0.0.1:{args.port}"
     report["stage"] = "discovery"
@@ -245,16 +329,6 @@ def run(args, out, report):
         report["metadataGaps"] = layer["gaps"]
         if "fieldDifferences" in layer:
             report["fieldDifferences"] = layer["fieldDifferences"]
-        binding = layer["binding"]
-        path = quote(binding.get("servicePath") or binding["serviceId"], safe="/")
-        count = read_json(
-            f"{target}/rest/services/{path}/FeatureServer/{binding['layerId']}/query",
-            headers={"X-API-Key": os.environ["HONUA_API_KEY"]},
-            params={"f": "json", "where": "1=1", "returnCountOnly": "true"},
-        )["count"]
-        report["targetRecords"] = count
-        if count != report["sourceComparison"]["sourceRecords"]:
-            raise QualificationBlocked("Target count differs from the live source.")
         if proc.returncode not in (0, 10):
             raise RuntimeError("Unexpected migration exit")
         report["nativeBrowser"] = "unverified"
@@ -269,11 +343,22 @@ def run(args, out, report):
                 result = json.loads(verification.read_text())
                 report["verificationStages"] = result["stages"]
                 report["comparison"] = result["comparison"]
-            if report.get("comparison", {}).get("status") != "passed":
-                raise QualificationBlocked(
-                    "Source and target browser comparison did not pass."
-                )
-            report["nativeBrowser"] = "passed"
+            if report.get("comparison", {}).get("status") == "passed":
+                report["nativeBrowser"] = "passed"
+        report["stage"] = "targetReadback"
+        binding = layer["binding"]
+        path = quote(binding.get("servicePath") or binding["serviceId"], safe="/")
+        verify_target_ids(
+            f"{target}/rest/services/{path}/FeatureServer/{binding['layerId']}/query",
+            {"X-API-Key": os.environ["HONUA_API_KEY"]},
+            source_ids,
+            report,
+        )
+        if garden and report["nativeBrowser"] != "passed":
+            report["stage"] = "browserComparison"
+            raise QualificationBlocked(
+                "Source and target browser comparison did not pass."
+            )
     report.update(stage="complete", status="partial")
     return 10
 
