@@ -332,5 +332,10 @@ def test_npm_publish_job_is_environment_gated_and_sha_pinned() -> None:
     assert "environment:\n      name: npm-honua-migrate" in publish_job
     assert "id-token: write" in publish_job
     uses = re.findall(r"uses: (\S+)", workflow)
-    assert uses
+    import_helper = "./.github/actions/setup-import-helper"
+    assert import_helper in uses
+    helper_steps = (REPO_ROOT / import_helper / "action.yml").read_text(encoding="utf-8")
+    helper_refs = re.findall(r"uses: (\S+)", helper_steps)
+    assert helper_refs
+    uses = [ref for ref in uses if ref != import_helper] + helper_refs
     assert all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", ref) for ref in uses), uses

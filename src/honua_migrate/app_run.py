@@ -554,6 +554,13 @@ def app_command(
             help="Allow one metered model edit followed by browser replay.",
         ),
     ] = None,
+    profile_delivery: Annotated[
+        bool,
+        typer.Option(
+            "--profile-delivery",
+            help="Request a feature count per vector layer to guide format selection.",
+        ),
+    ] = False,
     cog_asset: Annotated[
         list[str] | None,
         typer.Option(
@@ -596,6 +603,7 @@ def app_command(
             repair_model,
             reviewed_plan,
             cog_asset,
+            profile_delivery,
             metrics,
             sinks,
         )
@@ -628,6 +636,7 @@ def run_app(
     repair_model,
     reviewed_plan,
     cog_asset,
+    profile_delivery,
     metrics,
     sinks,
 ):
@@ -655,7 +664,9 @@ def run_app(
         )
     seconds = metrics["timingsSeconds"]
     with timed(seconds, "discovery"):
-        plan = create_plan(app, target, mode, source, portal, cog_asset)
+        plan = create_plan(
+            app, target, mode, source, portal, cog_asset, profile_delivery
+        )
     if (
         reviewed_plan is not None
         and load_plan(reviewed_plan)["plan_digest"] != plan["plan_digest"]

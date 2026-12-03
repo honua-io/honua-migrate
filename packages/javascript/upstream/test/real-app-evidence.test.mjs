@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { byteRange, decodeQuery, routeKind, snapshotRead, verifyReads, verifySnapshots } from "../scripts/real-app-evidence.mjs";
+import { byteRange, decodeQuery, routeKind, snapshotRead, townCheckpoints, verifyReads, verifySnapshots } from "../scripts/real-app-evidence.mjs";
 import { verifyNativeSource } from "../scripts/real-app-native.mjs";
 
 const schemas = await import(new URL("./gen/geospatial/v1/feature_service_pb.js", import.meta.resolve("@honua/sdk")));
@@ -211,25 +211,83 @@ test("heritage chart uses the published identity for hover even with a similarly
   assert.throws(() => verifyReads(config, [{ ...read, features: features.map(({ objectid, ...attrs }) => attrs) }], observation));
 });
 
-test("towns pan requires visible IDs and closed polygon rings in the decoded target response", () => {
+const { SpatialRelationship } = await import(new URL("./gen/geospatial/v1/common_pb.js", import.meta.resolve("@honua/sdk")));
+const rectangle = ([w, s, e, n]) => [{ x: w, y: s }, { x: w, y: n }, { x: e, y: n }, { x: e, y: s }, { x: w, y: s }];
+
+function townRead(extent, polygons, { wkid = 4326, relationship = SpatialRelationship.INTERSECTS, filterRing } = {}) {
+  const spatialFilter = extent && {
+    geometry: { shape: { case: "polygon", value: { rings: [{ coords: filterRing ?? rectangle(extent) }] } } },
+    spatialReference: { wkid }, spatialRelationship: relationship,
+  };
+  const features = polygons.map(([id, coords, multi]) => {
+    const polygon = { rings: [{ coords }] };
+    return {
+      attributes: { GEOID10: { value: { case: "stringValue", value: id } } },
+      geometry: { shape: multi ? { case: "multiPolygon", value: { polygons: [polygon] } } : { case: "polygon", value: polygon } },
+    };
+  });
+  const encode = (schema, fields) => frame(0, toBinary(schema, create(schema, fields)));
+  return decodeQuery(encode(schemas.QueryFeaturesRequestSchema, { ...binding, spatialFilter }),
+    encode(schemas.QueryFeaturesResponseSchema, { features }), "0");
+}
+
+function townFixture() {
   const source = "https://services1.arcgis.com/5rblLCKLgS4Td60j/arcgis/rest/services/CTtowns/FeatureServer/0";
   const config = { sample: "towns-pan", bindings: { [source]: binding } };
-  const observation = { initial: ["A"], east: ["B"] };
-  const request = frame(0, toBinary(schemas.QueryFeaturesRequestSchema, create(schemas.QueryFeaturesRequestSchema, binding)));
-  const coords = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 0 }];
-  function polygonRead(secondRing, id = "B") {
-    const features = ["A", id].map((name, i) => ({
-      attributes: { GEOID10: { value: { case: "stringValue", value: name } } },
-      geometry: { shape: i === 0
-        ? { case: "polygon", value: { rings: [{ coords }] } }
-        : { case: "multiPolygon", value: { polygons: [{ rings: [{ coords: secondRing }] }] } } },
-    }));
-    const message = create(schemas.QueryFeaturesResponseSchema, { features });
-    return decodeQuery(request, frame(0, toBinary(schemas.QueryFeaturesResponseSchema, message)), "0");
+  const west = [-1, -1, 3, 3], east = [1, -1, 5, 3];
+  const a = ["A", rectangle([0.2, 0.2, 0.4, 0.4])], b = ["B", rectangle([4.2, 0.2, 4.4, 0.4]), true];
+  const between = ["C", rectangle([2.2, 0.2, 2.4, 0.4])];
+  const reads = [townRead(west, [a, between]), townRead(east, [between]), townRead(east, [b]), townRead(west, [a, between])];
+  const observation = { initial: ["A"], east: ["B"], restored: ["A"], [townCheckpoints]: [
+    { viewport: [0, 0, 2, 2], buffered: [west], readEnd: 1 },
+    { viewport: [3, 0, 5, 2], buffered: [[0, -1, 4, 3], east, [2, -1, 6, 3]], readEnd: 3 },
+    { viewport: [0, 0, 2, 2], buffered: [east, west], readEnd: 4 },
+  ] };
+  return { config, reads, observation, west, east, a, b, between };
+}
+
+test("towns pan matches each settled view to polygons from its own buffered request and pages", () => {
+  const { config, reads, observation } = townFixture();
+  verifyReads(config, reads, observation);
+  assert.deepEqual(JSON.parse(JSON.stringify(observation)), { initial: ["A"], east: ["B"], restored: ["A"] });
+  assert.throws(() => verifyReads(config, reads, { ...observation, east: ["A", "B"] }), /Rendered towns/);
+  assert.throws(() => verifyReads(config, reads, { ...observation, restored: ["C"] }), /Rendered towns/);
+});
+
+test("towns pan rejects one global load, stale requests and wrong geographic filters", () => {
+  const { config, reads, observation, west, east, a, b, between } = townFixture();
+  const check = batch => verifyReads(config, batch, observation);
+  assert.throws(() => check([townRead(undefined, [a, b])]));
+  assert.throws(() => check(reads.slice(0, -1)), /new target request/);
+  assert.throws(() => check([...reads, reads[0]]), /after the last observation/);
+  const global = townRead(undefined, [a, b]);
+  assert.throws(() => check([global, global, global, global]), /geographic rectangle/);
+  const ring = rectangle(east);
+  for (const altered of [
+    townRead(east, [b], { wkid: 3857 }), townRead(east, [b], { relationship: SpatialRelationship.CONTAINS }),
+    townRead(east, [b], { filterRing: [ring[0], ring[1], ring[2], ring[0]] }),
+    townRead([-180, -90, 180, 90], [b]), townRead(west, [a, between]),
+  ]) {
+    assert.throws(() => check([reads[0], reads[1], altered, reads[3]]), /geographic rectangle|buffered viewport/);
   }
-  verifyReads(config, [polygonRead(coords)], observation);
-  assert.throws(() => verifyReads(config, [polygonRead(coords, "C")], observation));
-  for (const ring of [[], coords.slice(0, 3), coords.slice(1).concat(coords[2]), [...coords, { x: NaN, y: 0 }]]) {
-    assert.throws(() => verifyReads(config, [polygonRead(ring)], observation));
+  // This real intermediate buffer was reached, but it does not cover the settled east viewport.
+  assert.throws(() => check([reads[0], reads[1], townRead([0, -1, 4, 3], [between]), reads[3]]), /cover the settled viewport/);
+  // An east request repeated on the way back cannot qualify the restoration.
+  const unchanged = { ...observation, [townCheckpoints]: observation[townCheckpoints].map((c, i) =>
+    i === 2 ? { ...c, viewport: [2, 0, 4, 2] } : c) };
+  assert.throws(() => verifyReads(config, [...reads.slice(0, 3), reads[1]], unchanged), /move with the pan/);
+});
+
+test("towns pan rejects borrowed IDs, omitted visible towns and malformed or misplaced polygons", () => {
+  const { config, reads, observation, east, a, b, between } = townFixture();
+  function withEast(polygons) {
+    verifyReads(config, [reads[0], reads[1], townRead(east, polygons), reads[3]], observation);
+  }
+  assert.throws(() => withEast([[a[0], b[1]]]), /Rendered towns/);
+  assert.throws(() => withEast([b, ["EXTRA", b[1]]]), /Rendered towns/);
+  assert.throws(() => withEast([["B", between[1]]]), /Rendered towns/);
+  assert.throws(() => withEast([b, a]), /outside the requested area/);
+  for (const ring of [[], b[1].slice(0, 3), b[1].slice(0, 4), [b[1][0], { x: NaN, y: 0 }, ...b[1].slice(2)]]) {
+    assert.throws(() => withEast([["B", ring, true]]), /closed polygon rings/);
   }
 });

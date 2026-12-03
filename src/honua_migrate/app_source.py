@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 import typer
 
-from .app_plan import ITEM, SERVICE, SKIP, map_viewer_layers
+from .app_plan import ITEM, SERVICE, SKIP, hub_item_id, map_viewer_layers
 from .embedded_map import embed_item, materialize_embed
 from .published_metadata import read_body
 from .services.geoservices_rest import _safe_url
@@ -96,6 +96,7 @@ def resolved_app(app: str, source: Path | None, *, native: bool = True):
     direct = embed_item(app) if source is None else None
     if not direct and (
         SERVICE.fullmatch(app.rstrip("/"))
+        or hub_item_id(app)
         or map_viewer_layers(app)
         or (
             any(

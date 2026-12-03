@@ -32,6 +32,36 @@ it("preserves app interactions and binds a classic Esri Leaflet page to its veri
   expect(result).not.toContain(source);
 });
 
+it("carries a literal feature-layer predicate to the paged query", () => {
+  const result = convertLeafletPage(
+    page(`L.esri.featureLayer({where:"open = 1", url:"${source}"}).addTo(map);`),
+    target,
+    bindings,
+  );
+  expect(result).toContain('honuaLeafletMigration.layer("verified-service", 7, "open = 1")');
+  expect(result).toContain("queryFeatures({where, geometry");
+});
+
+it.each([
+  "function report(event) { count(); } data.on('load', report);",
+  "const report = () => count(); data.on('load', report);",
+  "data.on('load', (unusedEvent) => count());",
+])("preserves inspected callbacks independent of the plugin receiver", (registration) => {
+  expect(convertLeafletPage(page(createLayer + registration), target, bindings)).toContain(registration);
+});
+
+it.each([
+  "data.on('load', function() { if (this.getWhere() !== 'active = 1') this.setWhere('active = 1'); });",
+  "data.on('load', event => event.target.setWhere('active = 1'));",
+  "data.on('load', ({target}) => target.setWhere('active = 1'));",
+  "data.on('load', function() { arguments[0].target.setWhere('active = 1'); });",
+  "function refresh(event) { applyFilter(event); } data.on('load', refresh);",
+  "function refresh() {} refresh = other; data.on('load', refresh);",
+  "data.on('load', externalHandler);",
+])("leaves load callbacks using plugin state or unresolved behavior for repair", (registration) => {
+  expect(convertLeafletPage(page(createLayer + registration), target, bindings)).toBeUndefined();
+});
+
 it.each([
   `${createLayer}data.setStyle({});`,
   `${createLayer}data.on('click', handler);`,

@@ -22,9 +22,14 @@ export function trimTrailingCharsIn(value: string, chars: string): string {
 }
 
 export function encodeServiceIdPath(serviceId: string): string {
-  return serviceId
-    .split("/")
-    .filter((segment) => segment.length > 0)
-    .map((segment) => encodeURIComponent(segment))
-    .join("/");
+  const segments = serviceId.split("/").filter(Boolean);
+  if (segments.some((segment) => segment === "." || segment === "..")) {
+    throw new TypeError("Service ID contains a dot path segment.");
+  }
+  return segments.map((segment) => encodeURIComponent(segment)).join("/");
+}
+
+export function numericPathSegment(value: number, label: string): string {
+  if (!Number.isSafeInteger(value) || value < 0) throw new TypeError(`${label} must be a non-negative integer.`);
+  return String(value);
 }

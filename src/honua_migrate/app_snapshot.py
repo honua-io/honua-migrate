@@ -9,13 +9,14 @@ from urllib.parse import urljoin, urlsplit
 
 import typer
 
-from .app_content import convert_dataset
+from .app_content import _gdal, convert_dataset
 from .contracts import EXIT_INPUT_ERROR, MigrationError
 from .published_metadata import description, published_layer, read_json
 from .services.geoservices_rest import _safe_url
 
 MAX_BYTES = 64 << 20
 MAX_FEATURES = 50_000
+WEB_MERCATOR_MAX_LATITUDE = math.degrees(math.atan(math.sinh(math.pi)))
 GEOMETRIES = {
     "esriGeometryPoint": {"Point"},
     "esriGeometryMultipoint": {"MultiPoint"},
@@ -91,6 +92,12 @@ def valid_geometry(shape, coordinates):
     ):
         return False
     return all(valid_geometry(parts[shape], child) for child in coordinates)
+
+
+def within_tile_latitudes(coordinates):
+    if isinstance(coordinates[0], list):
+        return all(within_tile_latitudes(child) for child in coordinates)
+    return abs(coordinates[1]) <= WEB_MERCATOR_MAX_LATITUDE
 
 
 def valid_attribute(value, column):
@@ -175,6 +182,7 @@ def collect(url, layer, download):
         not isinstance(oid, str)
         or oid not in fields
         or inventory.get("objectIdFieldName", oid) != oid
+        or inventory.get("exceededTransferLimit")
         or not isinstance(ids, list)
         or not 0 < len(ids) <= MAX_FEATURES
         or any(type(i) is not int for i in ids)
@@ -183,13 +191,19 @@ def collect(url, layer, download):
         raise invalid(
             "Snapshot requires a nonempty, bounded inventory of unique published object IDs."
         )
+    count = read_json(
+        query, params={"f": "json", "where": "1=1", "returnCountOnly": "true"}
+    ).get("count")
+    if type(count) is not int or count != len(ids):
+        raise invalid("Published feature count differs from the object ID inventory.")
+    exported = {}
     if download:
         try:
             doc = read_json(
                 download, limit=MAX_BYTES, minimum_revision=last_edit(layer)
             )
             rows = feature_rows(doc, set(ids), oid, fields, shapes)
-            return rows, "download"
+            exported = {row["properties"][oid]: row for row in rows}
         except MigrationError:
             pass  # The service remains authoritative when the export is incomplete.
     rows = []
@@ -214,7 +228,76 @@ def collect(url, layer, download):
         if remaining < 0:
             raise invalid("Snapshot exceeds the supported size.")
         rows.extend(features)
+    # IDs, field types and HTTP dates alone cannot attest to the export's contents.
+    if exported and all(
+        exported[row["properties"][oid]]["properties"] == row["properties"]
+        and exported[row["properties"][oid]]["geometry"] == row["geometry"]
+        for row in rows
+    ):
+        return [exported[row["properties"][oid]] for row in rows], "download"
     return rows, "service"
+
+
+def verify_asset_ids(asset, oid, ids, pmtiles):
+    info = json.loads(_gdal("ogrinfo", "-ro", "-json", "-al", "-so", str(asset)))
+    if len(info.get("layers", [])) != 1:
+        raise invalid("Cannot identify the converted layer.")
+    name = info["layers"][0]["name"]
+    zoom = info.get("metadata", {}).get("", {}).get("maxzoom")
+    if pmtiles and (zoom is None or not str(zoom).isdigit()):
+        raise invalid("Cannot verify the maximum tile zoom.")
+    options = ["-oo", f"ZOOM_LEVEL={zoom}"] if pmtiles else []
+    field = '"' + oid.replace('"', '""') + '"'
+    table = '"' + name.replace('"', '""') + '"'
+    # Each tile can contain a piece of the same feature. Parquet has one row per ID.
+    projection = f"CAST({field} AS TEXT) AS snapshot_oid, typeof({field}) AS oid_type"
+    if pmtiles:
+        projection = f'DISTINCT {projection}, CAST("mvt_id" AS TEXT) AS tile_oid'
+    query = f"SELECT {projection} FROM {table}"
+    data = json.loads(
+        _gdal(
+            "ogrinfo",
+            "-ro",
+            "-json",
+            "-nomd",
+            "-noextent",
+            "-nocount",
+            "-features",
+            "-geom",
+            "NO",
+            *options,
+            "-dialect",
+            "SQLITE",
+            "-sql",
+            query,
+            str(asset),
+        )
+    )
+    layers = data.get("layers", [])
+    features = layers[0].get("features", []) if len(layers) == 1 else []
+    found = set()
+    for feature in features:
+        properties = feature["properties"]
+        key = properties["snapshot_oid"]
+        if properties["oid_type"] == "integer" and (
+            not pmtiles or properties.get("tile_oid") == key
+        ):
+            found.add(key)
+    if len(features) != len(ids) or found != {str(i) for i in ids}:
+        raise invalid("Converted feature IDs differ from the published inventory.")
+
+
+OGR_TYPES = {
+    "esriFieldTypeOID": "Integer64",
+    "esriFieldTypeBigInteger": "Integer64",
+    "esriFieldTypeSmallInteger": "Integer",
+    "esriFieldTypeInteger": "Integer",
+    "esriFieldTypeDouble": "Real",
+    "esriFieldTypeSingle": "Real",
+    "esriFieldTypeString": "String",
+    "esriFieldTypeGlobalID": "String",
+    "esriFieldTypeGUID": "String",
+}
 
 
 def content_snapshot_command(
@@ -242,6 +325,17 @@ def content_snapshot_command(
     rows, transport = collect(
         url, layer, download_url or advertised_download(url, layer)
     )
+    if format_name == "pmtiles":
+        for row in rows:
+            geometry = row["geometry"]
+            if geometry is None:
+                raise invalid(
+                    "PMTiles cannot represent null geometry. Select GeoParquet to preserve every row."
+                )
+            if not within_tile_latitudes(geometry["coordinates"]):
+                raise invalid(
+                    "Geometry exceeds the Web Mercator latitude limit. Select GeoParquet to preserve polar coordinates."
+                )
     revision = last_edit(layer)
     if revision is not None:
         current = read_json(url, params={"f": "json"})
@@ -256,11 +350,43 @@ def content_snapshot_command(
         with tempfile.TemporaryDirectory(dir=output.parent) as directory:
             tmp = Path(directory)
             geojson = tmp / "features.geojson"
+            columns = layer["fields"]
+            oid = layer.get("objectIdField") or next(
+                f["name"] for f in columns if f.get("type") == "esriFieldTypeOID"
+            )
+            ids = {row["properties"][oid] for row in rows}
+            rows = [
+                {
+                    "type": "Feature",
+                    "id": row["properties"][oid],
+                    "properties": row["properties"],
+                    "geometry": row["geometry"],
+                }
+                for row in rows
+            ]
+            schema = tmp / "schema.json"
+            schema.write_text(
+                json.dumps(
+                    {
+                        "layers": [
+                            {
+                                "name": "features",
+                                "fields": [
+                                    {"name": f["name"], "type": OGR_TYPES[f["type"]]}
+                                    for f in columns
+                                    if f.get("type") in OGR_TYPES
+                                ],
+                            }
+                        ]
+                    }
+                )
+            )
             geojson.write_text(
                 json.dumps({"type": "FeatureCollection", "features": rows})
             )
             asset = tmp / ("features" + suffix)
-            convert_dataset(geojson, asset, format_name)
+            convert_dataset(geojson, asset, format_name, input_schema=schema)
+            verify_asset_ids(asset, oid, ids, format_name == "pmtiles")
             sidecar = tmp / "metadata.json"
             sidecar.write_text(
                 json.dumps(metadata, indent=2, ensure_ascii=False) + "\n"

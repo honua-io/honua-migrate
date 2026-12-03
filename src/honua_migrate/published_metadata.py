@@ -302,17 +302,8 @@ def metadata_gaps(source: dict, target: dict) -> list[str]:
             if scope == "layer" and key == "editingInfo":
                 continue
             actual = target[scope].get(key)
-            if key == "fields" and isinstance(actual, list):
-                by_name = {
-                    field.get("name"): field
-                    for field in actual
-                    if isinstance(field, dict)
-                }
-                same = all(
-                    isinstance(field, dict)
-                    and _preserved(field, by_name.get(field.get("name")))
-                    for field in value
-                )
+            if key == "fields" and isinstance(value, list) and isinstance(actual, list):
+                same = not any(field_differences(value, actual).values())
             elif scope == "layer" and key == "displayField" and value == "":
                 same = actual == ""
             elif (

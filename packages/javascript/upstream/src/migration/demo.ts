@@ -45,6 +45,7 @@ export interface GeoservicesImportStageOptions {
   sourceServiceUrl: string;
   layerId: number;
   tableName: string;
+  serviceName?: string;
   targetSrid?: number;
   overwriteExisting?: boolean;
   whereClause?: string;
@@ -64,6 +65,8 @@ export interface GeoservicesImportJobReport {
   status: string;
   statusUrl: string;
   pollCount: number;
+  publishedLayerId?: number;
+  serviceName?: string;
   currentPhase?: string;
   featuresProcessed?: number;
   estimatedTotalFeatures?: number;
@@ -115,12 +118,35 @@ export async function runMigrationDemo(options: MigrationDemoOptions): Promise<M
   fs.rmSync(workingAppDir, { recursive: true, force: true });
   fs.cpSync(fixtureDir, workingAppDir, { recursive: true });
 
+  let importedSource: ParsedGeoservicesServiceUrl | undefined;
   let importReport: GeoservicesImportJobReport | undefined;
   if (!options.skipImport) {
     if (!options.importOptions) {
       throw new Error("Import options are required unless --skip-import is set.");
     }
-    importReport = await runGeoservicesImportJob(options.importOptions);
+    const reconciliation = options.reconciliationOptions;
+    if (!options.skipReconciliation && reconciliation) {
+      importedSource = parseGeoservicesServiceUrl(options.importOptions.sourceServiceUrl);
+      if (
+        !importedSource ||
+        importedSource.baseUrl !== normalizeBaseUrl(new URL(reconciliation.sourceBaseUrl).href) ||
+        importedSource.serviceId !== reconciliation.sourceServiceId ||
+        (reconciliation.sourceServiceType !== undefined &&
+          importedSource.serviceType !== reconciliation.sourceServiceType) ||
+        (importedSource.layerId !== undefined && importedSource.layerId !== options.importOptions.layerId) ||
+        options.importOptions.layerId !== reconciliation.layerId
+      ) {
+        throw new Error("Reconciliation source does not match the imported service and layer.");
+      }
+      if (
+        options.importOptions.serviceName &&
+        options.importOptions.serviceName.toLowerCase() !== reconciliation.targetServiceId.toLowerCase()
+      ) {
+        throw new Error("Reconciliation target service differs from the requested import publication.");
+      }
+    }
+    const serviceName = options.importOptions.serviceName ?? reconciliation?.targetServiceId;
+    importReport = await runGeoservicesImportJob({ ...options.importOptions, serviceName });
   }
 
   const scanReport = scanArcGisUsage(workingAppDir);
@@ -138,7 +164,24 @@ export async function runMigrationDemo(options: MigrationDemoOptions): Promise<M
     if (!options.reconciliationOptions) {
       throw new Error("Reconciliation options are required unless --skip-reconcile is set.");
     }
-    reconciliationReport = await runLayerReconciliation(options.reconciliationOptions);
+    const reconciliation = options.reconciliationOptions;
+    if (importReport) {
+      const { publishedLayerId, serviceName } = importReport;
+      if (publishedLayerId === undefined || !serviceName) {
+        throw new Error("The completed import did not identify its published target service and layer.");
+      }
+      if (reconciliation.targetLayerId !== undefined && reconciliation.targetLayerId !== publishedLayerId) {
+        throw new Error("The requested target layer ID differs from the layer published by this import.");
+      }
+      reconciliationReport = await runLayerReconciliation({
+        ...reconciliation,
+        sourceServiceType: importedSource?.serviceType,
+        targetServiceId: serviceName,
+        targetLayerId: publishedLayerId,
+      });
+    } else {
+      reconciliationReport = await runLayerReconciliation(reconciliation);
+    }
   }
 
   const importPassed = !importReport || importReport.status === "Completed";
@@ -180,6 +223,10 @@ export async function runGeoservicesImportJob(
     autoPublish: options.autoPublish ?? true,
   };
 
+  const requestedService = (options.serviceName ?? options.tableName).trim();
+  if (options.autoPublish !== false) {
+    startPayload.serviceName = requestedService;
+  }
   if (typeof options.targetSrid === "number" && Number.isFinite(options.targetSrid)) {
     startPayload.targetSrid = Math.trunc(options.targetSrid);
   }
@@ -230,6 +277,9 @@ export async function runGeoservicesImportJob(
         })
       : await invokeImportSdk("status", options, { jobId }, Math.max(1, deadline - Date.now()));
     const progressRecord = asRecord(progressResponse, "Import progress response");
+    if (progressRecord.jobId !== jobId) {
+      throw new Error("Import progress returned a different job identifier.");
+    }
     latestProgress = progressRecord;
 
     const normalizedStatus = normalizeImportStatus(progressRecord.status);
@@ -255,11 +305,27 @@ export async function runGeoservicesImportJob(
     throw new Error(`Import job ${jobId} ended with status ${status}.`);
   }
 
+  if (
+    latestProgress.sourceServiceUrl !== options.sourceServiceUrl ||
+    latestProgress.sourceLayerId !== options.layerId
+  ) {
+    throw new Error("Import progress did not confirm the requested source service and layer.");
+  }
+  const serviceName = readOptionalString(latestProgress, "serviceName");
+  if (serviceName && serviceName.toLowerCase() !== requestedService.toLowerCase()) {
+    throw new Error("Import progress returned a different target service.");
+  }
+  const publishedLayerId = readOptionalNumber(latestProgress, "publishedLayerId");
   return {
     jobId,
     status,
     statusUrl,
     pollCount,
+    publishedLayerId:
+      publishedLayerId !== undefined && Number.isSafeInteger(publishedLayerId) && publishedLayerId >= 0
+        ? publishedLayerId
+        : undefined,
+    serviceName,
     currentPhase,
     featuresProcessed: readOptionalNumber(latestProgress, "featuresProcessed"),
     estimatedTotalFeatures: readOptionalNumber(latestProgress, "estimatedTotalFeatures"),
@@ -434,6 +500,9 @@ function resolveJobStatusUrl(importApiBase: string, providedStatusUrl: string | 
     throw new Error("Import job status URL must stay under the geoservices import API path.");
   }
 
+  if (trimTrailingSlashes(resolved.pathname) !== `${importBase.pathname}jobs/${encodeURIComponent(jobId)}`) {
+    throw new Error("Import job status URL does not identify the started job.");
+  }
   return resolved.toString();
 }
 

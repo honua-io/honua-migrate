@@ -4,6 +4,18 @@ The routine app test runs City Count, a Honua-authored app, against the City of 
 
 The independent GeoParquet checks also cover the City of Ottawa’s hosted 2022–2026 ward boundaries. Contains information licensed under the Open Government Licence – City of Ottawa. The checks use the deployed services in temporary directories. Adding a third-party app requires separately reviewing the reuse terms for its code, assets and each dataset. [Ottawa wards item](https://www.arcgis.com/home/item.html?id=8973061e1b0c4cd09b4495088c04c310) · [Ottawa open data licence](https://ottawa.ca/en/city-hall/open-transparent-and-accountable-government/open-data/open-data-licence-version-20)
 
+## Kentucky portal candidates
+
+Start with indexed catalog descriptions to select a case. Rehearse the UI locally against synthetic data. If a live check is needed, fetch the selected item once, cache it in scratch and serialize requests. Stop on HTTP 429 or a publisher outage. Reuse the scratch copy across retries and remove it after the run.
+
+| Candidate | Conversion question | Reuse and scope |
+| --- | --- | --- |
+| [Kentucky river boundary polygons](https://opengisdata.ky.gov/datasets/mississippi-river-and-ohio-river-polygon-kentucky-border/about) | Can a small polygon layer preserve its IDs, geometry and published field definitions through gRPC and GeoServices? | The catalog lists CC0. Use a synthetic viewer or one with a separate code license. |
+| [Kentucky topographic web map](https://opengisdata.ky.gov/maps/799053a02d3b4c9286b3f26033e24407/about) | Can discovery distinguish tiled basemaps from operational features? | Review each referenced service before downloading assets. |
+| [Kentucky landslides web map](https://opengisdata.ky.gov/maps/446f2e3c3b7140f18f11ba946c8290fb/about) | Which datasets and popups would a portal conversion need? | The publisher lists specific use terms. Limit initial qualification to item discovery. |
+
+The pinned Portland chart, Connecticut towns map and Philadelphia Wi-Fi finder below provide source-available app candidates with links to code and data provenance.
+
 ## Run deployed municipal apps
 
 Give the runner a case name. It tries the public city page first and records the entry point that discovered the reviewed service. Cambridge, Philadelphia and Seattle require a disposable Honua deployment for the service import. Raleigh requires GDAL with Parquet support for the catalog snapshot. Pass `--output` to save a content-free summary.

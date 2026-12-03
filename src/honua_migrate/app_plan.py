@@ -178,7 +178,26 @@ def map_viewer_layers(app: str) -> list[str]:
     return [item.lower() for item in ids]
 
 
+def hub_item_id(app: str) -> str | None:
+    parts = urlsplit(app)
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username
+        or parts.password
+        or parts.query
+        or parts.fragment
+    ):
+        return None
+    item = re.fullmatch(
+        r"/(?:maps|apps)/([0-9a-fA-F]{32})(?:/(?:about|explore))?/?", parts.path
+    )
+    return item[1].lower() if item else None
+
+
 def _portal_input(app: str, portal: str | None) -> tuple[str, list[str]]:
+    if item := hub_item_id(app):
+        return portal or "https://www.arcgis.com", [item]
     if ITEM.fullmatch(app):
         return portal or "https://www.arcgis.com", [app.lower()]
     parts = urlsplit(app)
@@ -303,6 +322,46 @@ def layer_action(
     }
 
 
+def vector_delivery(
+    client: PortalClient, url: str, geometry: str | None, mode: str, profile: bool
+) -> dict[str, Any]:
+    count = None
+    if profile:
+        try:
+            result = client.get_json(
+                url + "/query", {"where": "1=1", "returnCountOnly": "true"}
+            )
+        except PortalError:
+            pass
+        else:
+            value = result.get("count")
+            if type(value) is int and value >= 0:
+                count = value
+    # A point has one coordinate. Multi-vertex geometry needs earlier inspection.
+    limit = 50_000 if geometry == "esriGeometryPoint" else 10_000
+    service = "gRPC" if mode == "honua-native" else "GeoServices REST"
+    small = count is not None and count <= limit
+    return {
+        "source": url,
+        "geometryType": geometry,
+        "featureCount": count,
+        "interactiveFeatureCountGuide": limit,
+        "candidates": [service, "PMTiles", "GeoParquet"],
+        "byWorkload": {
+            "interactiveQuery": service,
+            "readOnlyMap": "review"
+            if count is None
+            else (service if small else "PMTiles"),
+            "analyticalScan": "GeoParquet",
+        },
+        "condition": (
+            "Confirm encoded bytes and vertex complexity before choosing a read-only map format. "
+            "Keep dynamic queries and edits on a service. Use DuckDB for analytical GeoParquet scans. "
+            "Preserve published IDs and metadata."
+        ),
+    }
+
+
 def create_plan(
     app: str,
     target: str,
@@ -310,6 +369,7 @@ def create_plan(
     source: Path | None,
     portal: str | None,
     cog_assets: list[str] | None = None,
+    profile_delivery: bool = False,
 ) -> dict[str, Any]:
     target = _safe_url(target, protect_transport=True)
     if mode == "honua":
@@ -410,6 +470,7 @@ def create_plan(
         if match:
             service, layer = match.groups()
             entry = catalog_layers.get(url)
+            geometry = (entry or {}).get("geometryType")
             srid = published_srid(entry) if entry else None
             if srid is None:
                 try:
@@ -425,6 +486,7 @@ def create_plan(
                     ):
                         holds.add(f"Inspect non-feature or group layer {url}.")
                         continue
+                    geometry = metadata.get("geometryType") or geometry
                     srid = published_srid(metadata)
             if srid is None:
                 holds.add(
@@ -433,11 +495,7 @@ def create_plan(
                 )
             actions.append(layer_action(target, service, int(layer), srid))
             formats.append(
-                {
-                    "source": url,
-                    "candidates": ["PMTiles", "GeoParquet"],
-                    "condition": "Use a snapshot for read-only visualization or analytics after checking query and edit requirements.",
-                }
+                vector_delivery(client, url, geometry, mode, profile_delivery)
             )
         else:
             if re.search(r"/ImageServer(?:/\d+)?$", url, re.I):
@@ -445,6 +503,7 @@ def create_plan(
                     {
                         "source": url,
                         "candidates": ["COG"],
+                        "byWorkload": {"readOnlyRaster": "COG"},
                         "condition": "Check raster export rights, source resolution, bands, and processing functions.",
                     }
                 )
@@ -491,6 +550,13 @@ def plan_create_command(
     source: Path | None = typer.Option(None, "--source"),
     portal: str | None = typer.Option(None, "--portal"),
     mode: str = typer.Option("honua-native", "--mode"),
+    profile_delivery: Annotated[
+        bool,
+        typer.Option(
+            "--profile-delivery",
+            help="Request a feature count per vector layer to guide format selection.",
+        ),
+    ] = False,
     cog_asset: Annotated[
         list[str] | None,
         typer.Option(
@@ -508,6 +574,8 @@ def plan_create_command(
             raise typer.BadParameter(
                 "Store plan and run artifacts outside the source checkout."
             )
-        plan = create_plan(app, target, mode, source, portal, cog_asset)
+        plan = create_plan(
+            app, target, mode, source, portal, cog_asset, profile_delivery
+        )
         write_new_artifact(output, json.dumps(plan, indent=2) + "\n")
         typer.echo(plan["plan_digest"])

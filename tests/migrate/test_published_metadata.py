@@ -1,6 +1,8 @@
 """Prove file-first imports retain the publisher's description and verify public readback."""
 
 import json
+import shutil
+import subprocess
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -59,7 +61,16 @@ def features(properties):
 
 
 @pytest.mark.parametrize(
-    "case", ["valid", "wrong-id", "bad-schema", "stale", "invalid-date", "missing-file"]
+    "case",
+    [
+        "valid",
+        "wrong-id",
+        "bad-schema",
+        "stale",
+        "wrong-geometry",
+        "invalid-date",
+        "missing-file",
+    ],
 )
 @responses.activate
 def test_file_and_service_paths_keep_the_same_published_metadata(
@@ -67,6 +78,8 @@ def test_file_and_service_paths_keep_the_same_published_metadata(
 ):
     publisher()
     exported = features({"id": 8} if case == "wrong-id" else {"id": 7})
+    if case == "wrong-geometry":
+        exported["features"][0]["geometry"]["coordinates"] = [5, 6]
     if case == "bad-schema":
         exported["features"][0]["properties"]["extra"] = 9
     responses.get(
@@ -84,6 +97,9 @@ def test_file_and_service_paths_keep_the_same_published_metadata(
 
     def query(request):
         params = parse_qs(urlsplit(request.url).query)
+        if "returnCountOnly" in params:
+            calls.append("count")
+            return 200, {}, json.dumps({"count": 1})
         calls.append(params["f"][0])
         result = (
             {"objectIds": [7], "objectIdFieldName": "id"}
@@ -96,8 +112,9 @@ def test_file_and_service_paths_keep_the_same_published_metadata(
     monkeypatch.setattr(
         app_snapshot,
         "convert_dataset",
-        lambda src, dst, fmt: dst.write_bytes(src.read_bytes()),
+        lambda src, dst, fmt, **kwargs: dst.write_bytes(src.read_bytes()),
     )
+    monkeypatch.setattr(app_snapshot, "verify_asset_ids", lambda *args: None)
     monkeypatch.setenv("HONUA_API_KEY", "destination-only")
     out = tmp_path / "snapshot"
     assert (
@@ -116,7 +133,9 @@ def test_file_and_service_paths_keep_the_same_published_metadata(
     )
     metadata = json.loads((out / "metadata.json").read_text())
     assert metadata["dataSource"] == ("download" if case == "valid" else "service")
-    assert calls == (["json"] if case == "valid" else ["json", "geojson"])
+    assert calls == ["json", "count", "geojson"]
+    asset = json.loads((out / "features.parquet").read_text())
+    assert asset["features"] == [dict(features({"id": 7})["features"][0], id=7)]
     assert metadata["service"]["serviceDescription"] == "Survey roads"
     for scope in ["service", "layer"]:
         assert metadata[scope]["authoredMetadata"] == XML
@@ -124,6 +143,149 @@ def test_file_and_service_paths_keep_the_same_published_metadata(
     assert metadata["layer"]["fields"] == [FIELD]
     assert metadata["layer"]["drawingInfo"] == RENDERER
     assert all("X-API-Key" not in call.request.headers for call in responses.calls)
+
+
+@pytest.mark.parametrize("truncated,count", [(True, 1), (False, 2), (False, True)])
+@responses.activate
+def test_partial_or_unconfirmed_id_inventory_leaves_no_snapshot(
+    tmp_path, truncated, count
+):
+    publisher()
+
+    def query(request):
+        params = parse_qs(urlsplit(request.url).query)
+        if "returnIdsOnly" in params:
+            result = {"objectIds": [7], "exceededTransferLimit": truncated}
+        else:
+            assert "returnCountOnly" in params
+            result = {"count": count}
+        return 200, {}, json.dumps(result)
+
+    responses.add_callback(responses.GET, LAYER + "/query", callback=query)
+    out = tmp_path / "incomplete"
+    assert (
+        main(
+            ["content", "snapshot", LAYER, "--output", str(out), "--format", "pmtiles"]
+        )
+        != 0
+    )
+    assert not out.exists()
+
+
+def test_null_geometry_cannot_disappear_into_a_successful_pmtiles_snapshot(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(app_snapshot, "published_layer", lambda url: ({}, {}))
+    monkeypatch.setattr(
+        app_snapshot, "collect", lambda *args: ([{"geometry": None}], "service")
+    )
+    out = tmp_path / "tiles"
+    assert (
+        main(
+            ["content", "snapshot", LAYER, "--output", str(out), "--format", "pmtiles"]
+        )
+        != 0
+    )
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    "format_name,driver,latitude,multipart",
+    [
+        ("geoparquet", "Parquet", 89, False),
+        ("pmtiles", "PMTiles", 47, False),
+        ("pmtiles", "PMTiles", 89, False),
+        ("pmtiles", "PMTiles", -89, True),
+        ("geoparquet", "Parquet", -89, True),
+    ],
+)
+@responses.activate
+def test_gdal_snapshot_preserves_published_identity_and_fields(
+    format_name, driver, latitude, multipart, tmp_path, capsys
+):
+    if not shutil.which("ogrinfo") or not shutil.which("ogr2ogr"):
+        pytest.skip("GDAL command-line tools are required")
+    if subprocess.run(["ogrinfo", "--format", driver], capture_output=True).returncode:
+        pytest.skip(f"GDAL {driver} driver is required")
+    publisher()
+    columns = [
+        FIELD,
+        {"name": "label", "type": "esriFieldTypeString"},
+        {"name": "nullable_count", "type": "esriFieldTypeInteger"},
+    ]
+    responses.replace(
+        responses.GET,
+        LAYER,
+        json={
+            "id": 7,
+            "name": "Roads",
+            "geometryType": "esriGeometryMultipoint"
+            if multipart
+            else "esriGeometryPoint",
+            "objectIdField": "id",
+            "fields": columns,
+        },
+    )
+    label = "2022-01-01T10:11:12.123456-05:00"
+    ids = [3, 9007199254740993]
+    rows = []
+    for oid, lat in zip(ids, [0, latitude]):
+        row = features({"id": oid, "label": label, "nullable_count": None})["features"][
+            0
+        ]
+        if multipart:
+            row["geometry"] = {"type": "MultiPoint", "coordinates": [[1, 1], [12, lat]]}
+        else:
+            row["geometry"]["coordinates"] = [12, lat]
+        rows.append(row)
+
+    def query(request):
+        params = parse_qs(urlsplit(request.url).query)
+        if "returnIdsOnly" in params:
+            result = {"objectIds": ids}
+        elif "returnCountOnly" in params:
+            result = {"count": len(rows)}
+        else:
+            result = {"type": "FeatureCollection", "features": rows}
+        return 200, {}, json.dumps(result)
+
+    responses.add_callback(responses.GET, LAYER + "/query", callback=query)
+    out = tmp_path / "snapshot"
+    code = main(
+        ["content", "snapshot", LAYER, "--output", str(out), "--format", format_name]
+    )
+    if driver == "PMTiles" and abs(latitude) == 89:
+        assert code != 0
+        assert "Web Mercator latitude limit" in capsys.readouterr().err
+        assert not out.exists()
+        return
+    assert code == 0
+    assert json.loads((out / "metadata.json").read_text())["layer"]["fields"] == columns
+    asset = next(out.glob("features.*"))
+    data = json.loads(
+        subprocess.check_output(
+            ["ogrinfo", "-ro", "-json", "-al", "-features", str(asset)]
+        )
+    )
+    layer = data["layers"][0]
+    props = [feature["properties"] for feature in layer["features"]]
+    assert {row["id"] for row in props} == set(ids)
+    assert all(
+        row["label"] == label and row.get("nullable_count") is None for row in props
+    )
+    if driver == "PMTiles":
+        assert all(row["mvt_id"] == row["id"] for row in props)
+    else:
+        assert len(props) == len(ids)
+        if multipart:
+            assert [feature["geometry"] for feature in layer["features"]] == [
+                row["geometry"] for row in rows
+            ]
+        assert {f["name"]: f["type"] for f in layer["fields"]} == {
+            "id": "Integer64",
+            "label": "String",
+            "nullable_count": "Integer",
+        }
 
 
 @responses.activate
@@ -252,6 +414,18 @@ def test_empty_display_field_requires_explicit_public_readback(target):
         Client(), "/admin/roads", 1, 4, source["layer"], ["layer.displayField"]
     )
     assert calls == [{"displayField": "", "suppressDisplayField": True}]
+
+
+@pytest.mark.parametrize("unexpected", [{"name": "other"}, {"name": "id"}])
+def test_public_readback_detects_added_or_duplicate_fields(unexpected):
+    fields = [{"name": "id"}, {"name": "label"}]
+    source = {"layer": {"fields": fields}}
+    assert published_metadata.metadata_gaps(
+        source, {"layer": {"fields": list(reversed(fields))}}
+    ) == []
+    assert published_metadata.metadata_gaps(
+        source, {"layer": {"fields": [*fields, unexpected]}}
+    ) == ["layer.fields"]
 
 
 def test_field_differences_are_content_free_and_do_not_relax_readback():

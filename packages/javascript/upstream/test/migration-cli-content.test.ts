@@ -137,8 +137,17 @@ beforeAll(async () => {
     }
 
     if (url.pathname.endsWith("/arcgis/rest/services/Parcels/FeatureServer/0/query")) {
+      if (url.searchParams.get("returnCountOnly") === "true") {
+        json(res, { count: 2 });
+        return;
+      }
+      if (url.searchParams.get("returnIdsOnly") === "true") {
+        json(res, { objectIdFieldName: "OBJECTID", objectIds: [1, 2] });
+        return;
+      }
       json(res, {
         geometryType: "esriGeometryPoint",
+        spatialReference: { wkid: 4326 },
         features: [
           { attributes: { OBJECTID: 1 }, geometry: { x: 1, y: 2 } },
           { attributes: { OBJECTID: 2 }, geometry: { x: 2, y: 3 } },

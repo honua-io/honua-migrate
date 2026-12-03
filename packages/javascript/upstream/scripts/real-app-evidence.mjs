@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { fromBinary } from "@bufbuild/protobuf";
 
 const schemas = await import(new URL("./gen/geospatial/v1/feature_service_pb.js", import.meta.resolve("@honua/sdk")));
+const { SpatialRelationship } = await import(new URL("./gen/geospatial/v1/common_pb.js", import.meta.resolve("@honua/sdk")));
 export const rpcPath = "/" + schemas.FeatureService.typeName + "/QueryFeatures";
+// Request checkpoints are local evidence. Only the rendered IDs belong in the behavior digest.
+export const townCheckpoints = Symbol("town viewport checkpoints");
 const citySource = "https://maps.lacity.org/lahub/rest/services/Boundaries/MapServer/7";
 const heritageSource = "https://www.portlandmaps.com/arcgis/rest/services/Public/Parks_Misc/MapServer/21";
 const venueSource = "https://services1.arcgis.com/tp9wqSVX1AitKgjd/arcgis/rest/services/LA2028Venues/FeatureServer/0";
@@ -60,13 +63,39 @@ function attributeValue({ value }) {
   return value.value;
 }
 
-function hasPolygonGeometry(feature) {
+function polygonBounds(feature) {
   const shape = feature.geometry?.shape;
   const polygons = shape?.case === "polygon" ? [shape.value] : shape?.case === "multiPolygon" ? shape.value.polygons : [];
-  return polygons.length > 0 && polygons.every(({ rings }) => rings.length > 0 && rings.every(({ coords }) => {
-    if (coords.length < 4 || !coords.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))) return false;
-    return coords[0].x === coords.at(-1).x && coords[0].y === coords.at(-1).y;
-  }));
+  if (!polygons.length) return;
+  let west = Infinity, south = Infinity, east = -Infinity, north = -Infinity;
+  for (const { rings } of polygons) {
+    if (!rings.length) return;
+    for (const { coords } of rings) {
+      if (coords.length < 4 || coords[0].x !== coords.at(-1).x || coords[0].y !== coords.at(-1).y) return;
+      for (const { x, y } of coords) {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        west = Math.min(west, x); south = Math.min(south, y);
+        east = Math.max(east, x); north = Math.max(north, y);
+      }
+    }
+  }
+  return [west, south, east, north];
+}
+
+function rectangleBounds({ rings }) {
+  const coords = rings[0]?.coords;
+  if (rings.length !== 1 || coords.length !== 5) return;
+  if (coords[0].x !== coords[4].x || coords[0].y !== coords[4].y) return;
+  const corners = new Set();
+  for (let i = 0; i < 4; i++) {
+    const { x, y } = coords[i], next = coords[i + 1];
+    if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 180 || Math.abs(y) > 90) return;
+    if ((x === next.x) === (y === next.y)) return;
+    corners.add(x + "," + y);
+  }
+  if (corners.size !== 4) return;
+  const xs = coords.map(c => c.x), ys = coords.map(c => c.y);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
 export function decodeQuery(request, response, status) {
@@ -87,12 +116,17 @@ export function decodeQuery(request, response, status) {
   if (status != null) assert.equal(status, "0");
   const q = fromBinary(schemas.QueryFeaturesRequestSchema, sent[0].body);
   const answer = fromBinary(schemas.QueryFeaturesResponseSchema, received[0].body);
+  const filter = q.spatialFilter;
+  const geographic = filter?.geometry?.shape.case === "polygon" && filter.spatialReference?.wkid === 4326;
+  const extent = geographic && filter.spatialRelationship === SpatialRelationship.INTERSECTS
+    ? rectangleBounds(filter.geometry.shape.value) : undefined;
+  const bounds = answer.features.map(polygonBounds);
   return {
     serviceId: q.serviceId, layerId: q.layerId, where: q.where,
-    ...(q.spatialFilter?.geometry?.shape.case === "polygon" && q.spatialFilter.spatialReference?.wkid === 4326
-      ? { geographicPolygonFilter: true } : {}),
+    ...(geographic ? { geographicPolygonFilter: true } : {}),
+    ...(extent ? { filterBounds: extent, polygonBounds: bounds } : {}),
     count: q.returnCountOnly ? Number(answer.count) : undefined,
-    geometryCount: answer.features.filter(hasPolygonGeometry).length,
+    geometryCount: bounds.filter(Boolean).length,
     features: answer.features.map(f => ({
       ...(answer.objectIdFieldName && f.id !== 0n ? { [answer.objectIdFieldName]: String(f.id) } : {}),
       ...Object.fromEntries(Object.entries(f.attributes).map(([k, v]) => [k, attributeValue(v)])),
@@ -162,6 +196,47 @@ export function verifySnapshots(config, reads, observation) {
   }
 }
 
+const boundsEpsilon = 1e-8; // The SDK normalizes longitude before encoding the rectangle.
+const sameBounds = (a, b) => a.every((value, i) => Math.abs(value - b[i]) <= boundsEpsilon);
+const intersects = (a, b) => a[0] <= b[2] && a[1] <= b[3] && a[2] >= b[0] && a[3] >= b[1];
+
+function verifyTownReads(binding, reads, observation) {
+  const checkpoints = observation[townCheckpoints];
+  assert.equal(checkpoints?.length, 3, "Each town observation needs a request checkpoint");
+  let start = 0, previousExtent;
+  for (const [i, phase] of ["initial", "east", "restored"].entries()) {
+    const { readEnd, viewport, buffered } = checkpoints[i];
+    assert(Number.isInteger(readEnd) && start < readEnd && readEnd <= reads.length,
+      "Each town observation needs a new target request");
+    const phaseReads = reads.slice(start, readEnd);
+    const extent = phaseReads.at(-1).filterBounds;
+    assert(extent, "Town request needs a geographic rectangle and the intersects relationship");
+    const visible = new Set();
+    for (const read of phaseReads) {
+      assert(binding && read.serviceId === binding.serviceId && read.layerId === binding.layerId);
+      assert(read.filterBounds && buffered.some(area => sameBounds(area, read.filterBounds)),
+        "Town request must intersect the actual buffered viewport for this pan");
+      assert.equal(read.geometryCount, read.features.length, "Town response needs closed polygon rings");
+      for (const [j, feature] of read.features.entries()) {
+        const bounds = read.polygonBounds[j];
+        assert(intersects(bounds, read.filterBounds), "Returned town polygon lies outside the requested area");
+        const id = Object.entries(feature).find(([k]) => k.toUpperCase() === "GEOID10")?.[1];
+        assert(id != null, "Town response lacks a polygon ID");
+        if (sameBounds(read.filterBounds, extent) && intersects(bounds, viewport)) visible.add(String(id));
+      }
+    }
+    assert(extent[0] <= viewport[0] + boundsEpsilon && extent[1] <= viewport[1] + boundsEpsilon &&
+      extent[2] >= viewport[2] - boundsEpsilon && extent[3] >= viewport[3] - boundsEpsilon,
+      "Final town request must cover the settled viewport");
+    if (i) assert(i === 1 ? extent[0] > previousExtent[0] + boundsEpsilon : extent[0] < previousExtent[0] - boundsEpsilon,
+      "Town request viewport must move with the pan");
+    assert.deepEqual([...visible].sort(), observation[phase], "Rendered towns must match this viewport's polygon response");
+    previousExtent = extent;
+    start = readEnd;
+  }
+  assert.equal(start, reads.length, "Unexpected town requests after the last observation");
+}
+
 export function verifyReads(config, reads, observation) {
   const bindings = Object.entries(config.bindings);
   const expected = config.expectedLayers || [];
@@ -220,16 +295,7 @@ export function verifyReads(config, reads, observation) {
   }
   if (config.sample === "towns-pan") {
     const binding = config.bindings["https://services1.arcgis.com/5rblLCKLgS4Td60j/arcgis/rest/services/CTtowns/FeatureServer/0"];
-    const polygonIds = new Set();
-    for (const read of reads) {
-      assert(binding && read.serviceId === binding.serviceId && read.layerId === binding.layerId);
-      assert.equal(read.geometryCount, read.features.length);
-      for (const f of read.features) {
-        const id = Object.entries(f).find(([k]) => k.toUpperCase() === "GEOID10")?.[1];
-        if (id != null) polygonIds.add(String(id));
-      }
-    }
-    for (const id of [...observation.initial, ...observation.east]) assert(polygonIds.has(id));
+    verifyTownReads(binding, reads, observation);
   }
   if (config.sample === "dashboard") {
     assert(primary.some(r => r.features.every(f => Object.hasOwn(f, "fuel1")) && dashboardMatch(r.features.map(f => ({ fuel1: f.fuel1, n: 1 })), observation)), "Plant responses disagree with the dashboard metrics");

@@ -70,6 +70,7 @@ describe("migration content workflow", () => {
       outputDir,
       fetchFn: scanFetch,
       includeFeatures: true,
+      layerQueryPageSize: 1,
     });
 
     expect(report.exportedWebMaps).toHaveLength(1);
@@ -116,6 +117,108 @@ describe("migration content workflow", () => {
     }
   });
 
+  it("keeps the last complete generation when a retry receives repeated object IDs", async () => {
+    const outputDir = makeTempDir();
+    const portalUrl = "https://org.maps.arcgis.com";
+    const original = createPortalFetch(portalUrl);
+    const before = await runContentExport({ portalUrl, outputDir, fetchFn: original });
+    const bytes = fs.readFileSync(before.manifestPath);
+    const generationFiles = fs.readdirSync(outputDir);
+    let pages = 0;
+    const fetchFn: typeof fetch = (input, init) => {
+      const url = new URL(String(input));
+      if (url.searchParams.has("objectIds")) {
+        pages++;
+        url.searchParams.set("objectIds", "1");
+      }
+      return original(url, init);
+    };
+    await expect(runContentExport({ portalUrl, outputDir, fetchFn, layerQueryPageSize: 1 })).rejects.toThrow(
+      "unexpected or repeated",
+    );
+    expect(pages).toBe(2);
+    expect(fs.readFileSync(before.manifestPath)).toEqual(bytes);
+    expect(fs.readdirSync(outputDir)).toEqual(generationFiles);
+  });
+
+  it("stops before reading features if the ID inventory is incomplete", async () => {
+    const portalUrl = "https://org.maps.arcgis.com";
+    const original = createPortalFetch(portalUrl);
+    let pages = 0;
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.searchParams.has("objectIds")) pages++;
+      if (url.searchParams.has("returnCountOnly")) return jsonResponse({ count: 4 });
+      return original(input, init);
+    };
+    await expect(runContentExport({ portalUrl, outputDir: makeTempDir(), fetchFn })).rejects.toThrow(
+      "inventory disagree",
+    );
+    expect(pages).toBe(0);
+  });
+
+  it.each([
+    ["projected", { spatialReference: { wkid: 3857 } }, { rings: [OUTER_RING_A] }],
+    ["Z", { hasZ: true }, { rings: [OUTER_RING_A] }],
+    ["undeclared extra ordinates", {}, { rings: [OUTER_RING_A.map(([x, y]) => [x, y, 12])] }],
+    ["curves", {}, { curveRings: [OUTER_RING_A] }],
+  ])(
+    "preserves %s geometries in the feature set and withholds the GeoJSON derivative",
+    async (_name, page, geometry) => {
+      const portalUrl = "https://org.maps.arcgis.com";
+      const outputDir = makeTempDir();
+      const original = createPortalFetch(portalUrl);
+      const fetchFn: typeof fetch = async (input, init) => {
+        const url = new URL(String(input));
+        if (!url.searchParams.has("objectIds")) return original(input, init);
+        expect(url.searchParams.get("outSR")).toBe("4326");
+        return jsonResponse({
+          spatialReference: { wkid: 4326 },
+          ...(page as object),
+          features: [{ attributes: { OBJECTID: 1 }, geometry }],
+        });
+      };
+      const result = await runContentExport({ portalUrl, outputDir, fetchFn, maxFeaturesPerLayer: 1 });
+      const layer = result.exportedHostedFeatureServices[0].layers[0];
+      expect(layer).toMatchObject({ featureCount: 1, sourceFeatureCount: 3 });
+      expect(layer.geoJsonPath).toBeUndefined();
+      const set = JSON.parse(fs.readFileSync(path.join(outputDir, layer.featureSetPath ?? ""), "utf8"));
+      expect(set.features[0].geometry).toEqual(geometry);
+    },
+  );
+
+  it.each([
+    [0, 4, 7, 1],
+    [0, 4, 4, 1],
+    [0, 0.00002, 0.00003, 0.00001],
+  ])("retains distinct islands at scale %s,%s,%s,%s", async (origin, size, offset, small) => {
+    const square = (lo: number, n: number) => [
+      [lo, lo],
+      [lo, lo + n],
+      [lo + n, lo + n],
+      [lo + n, lo],
+      [lo, lo],
+    ];
+    const rings = [square(origin, size), square(offset, small)];
+    const portalUrl = "https://org.maps.arcgis.com";
+    const outputDir = makeTempDir();
+    const original = createPortalFetch(portalUrl);
+    const fetchFn: typeof fetch = async (input, init) =>
+      new URL(String(input)).searchParams.has("objectIds")
+        ? jsonResponse({
+            spatialReference: { wkid: 4326 },
+            features: [{ attributes: { OBJECTID: 1 }, geometry: { rings } }],
+          })
+        : original(input, init);
+    const result = await runContentExport({ portalUrl, outputDir, fetchFn, maxFeaturesPerLayer: 1 });
+    const geoJsonPath = result.exportedHostedFeatureServices[0].layers[0].geoJsonPath;
+    const data = JSON.parse(fs.readFileSync(path.join(outputDir, geoJsonPath ?? ""), "utf8"));
+    expect(data.features[0].geometry).toEqual({
+      type: "MultiPolygon",
+      coordinates: rings.map((ring) => [reverseRing(ring)]),
+    });
+  });
+
   it("imports exported content and reconciles reports", async () => {
     const root = makeTempDir();
     const sourceDir = path.join(root, "export");
@@ -150,6 +253,24 @@ describe("migration content workflow", () => {
     expect(reconcile.summary.webMapsPassed).toBe(1);
     expect(reconcile.summary.webMapsManual).toBe(0);
     expect(reconcile.summary.webMapsFailed).toBe(0);
+
+    const writeReport = (overrides: object) =>
+      fs.writeFileSync(importReport.reportPath, JSON.stringify({ ...importReport, ...overrides }));
+    const row = importReport.importedHostedLayers[0];
+    writeReport({ importedHostedLayers: [{ ...row, job: { ...row.job, featuresProcessed: undefined } }] });
+    expect(runContentReconcile({ sourceDir }).summary.hostedLayersManual).toBe(1);
+    const missing = { importedHostedLayers: [], importedWebMaps: [] };
+    writeReport(missing);
+    expect(runContentReconcile({ sourceDir }).summary).toMatchObject({ hostedLayersFailed: 1, webMapsFailed: 1 });
+    writeReport({ ...missing, selection: undefined });
+    expect(runContentReconcile({ sourceDir }).summary).toMatchObject({ hostedLayersManual: 1, webMapsManual: 1 });
+    writeReport({ ...missing, selection: { hostedLayers: false, webMaps: false } });
+    expect(runContentReconcile({ sourceDir })).toMatchObject({ hostedLayers: [], webMaps: [] });
+    writeReport({
+      importedHostedLayers: [row, row],
+      importedWebMaps: [{ ...importReport.importedWebMaps[0], itemId: "other" }],
+    });
+    expect(runContentReconcile({ sourceDir }).summary).toMatchObject({ hostedLayersFailed: 1, webMapsFailed: 2 });
   });
 
   it("omits remote bodies from migration content error messages", async () => {
@@ -269,7 +390,12 @@ function createPortalFetch(portalUrl: string): typeof fetch {
     }
 
     if (url.pathname.endsWith("/arcgis/rest/services/Parcels/FeatureServer/0/query")) {
+      if (url.searchParams.has("returnCountOnly")) return jsonResponse({ count: 3 });
+      if (url.searchParams.has("returnIdsOnly"))
+        return jsonResponse({ objectIdFieldName: "OBJECTID", objectIds: [1, 2, 3] });
+      const requestedIds = url.searchParams.get("objectIds")?.split(",").map(Number) ?? [];
       return jsonResponse({
+        spatialReference: { wkid: 4326 },
         geometryType: "esriGeometryPolygon",
         features: [
           {
@@ -290,7 +416,7 @@ function createPortalFetch(portalUrl: string): typeof fetch {
               rings: [OUTER_RING_A, NONCANONICAL_HOLE_RING_A],
             },
           },
-        ],
+        ].filter((row) => requestedIds.includes(row.attributes.OBJECTID)),
       });
     }
 
@@ -331,6 +457,8 @@ function createImportFetch(): typeof fetch {
       return jsonResponse({
         jobId: "job-1",
         status: "Completed",
+        sourceServiceUrl: "https://org.maps.arcgis.com/arcgis/rest/services/Parcels/FeatureServer",
+        sourceLayerId: 0,
         currentPhase: "Done",
         featuresProcessed: 3,
         estimatedTotalFeatures: 3,

@@ -55,6 +55,7 @@ export interface ExportedHostedLayerEntry {
   layerName?: string;
   layerMetadataPath: string;
   featureCount?: number;
+  sourceFeatureCount?: number;
   featureSetPath?: string;
   geoJsonPath?: string;
 }
@@ -135,6 +136,7 @@ export interface ContentImportReport {
   outputDir: string;
   targetBaseUrl: string;
   manifestPath: string;
+  selection?: { hostedLayers: boolean; webMaps: boolean };
   importedHostedLayers: ImportedHostedLayerReport[];
   importedWebMaps: ImportedWebMapReport[];
   summary: {
@@ -151,7 +153,7 @@ export interface ReconciledHostedLayerReport {
   itemId: string;
   layerId: number;
   tableName: string;
-  status: "pass" | "fail";
+  status: "pass" | "manual" | "fail";
   sourceFeatureCount?: number;
   targetProcessedCount?: number;
   reason?: string;
@@ -181,6 +183,7 @@ export interface ContentReconcileReport {
   webMaps: ReconciledWebMapReport[];
   summary: {
     hostedLayersPassed: number;
+    hostedLayersManual: number;
     hostedLayersFailed: number;
     webMapsPassed: number;
     webMapsManual: number;
@@ -223,19 +226,32 @@ export async function runContentScan(options: ContentScanOptions): Promise<Conte
 }
 
 export async function runContentExport(options: ContentExportOptions): Promise<ContentExportReport> {
+  const outputDir = path.resolve(options.outputDir);
+  fs.mkdirSync(outputDir, { recursive: true });
+  const generationDir = fs.mkdtempSync(path.join(outputDir, "export-"));
+  try {
+    return await writeContentExport(options, outputDir, generationDir);
+  } catch (error) {
+    fs.rmSync(generationDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function writeContentExport(
+  options: ContentExportOptions,
+  outputDir: string,
+  generationDir: string,
+): Promise<ContentExportReport> {
   const fetchFn = options.fetchFn ?? fetch.bind(globalThis);
   const includeWebMaps = options.includeWebMaps !== false;
   const includeHostedLayers = options.includeHostedLayers !== false;
   const includeFeatures = options.includeFeatures !== false;
 
-  const outputDir = path.resolve(options.outputDir);
-  fs.mkdirSync(outputDir, { recursive: true });
-
   const scan = await runContentScan(options);
 
   const exportedWebMaps: ExportedWebMap[] = [];
   if (includeWebMaps) {
-    const webMapsDir = path.join(outputDir, "webmaps");
+    const webMapsDir = path.join(generationDir, "webmaps");
     fs.mkdirSync(webMapsDir, { recursive: true });
 
     for (const item of scan.webMaps) {
@@ -254,7 +270,7 @@ export async function runContentExport(options: ContentExportOptions): Promise<C
 
   const exportedHostedFeatureServices: ExportedHostedService[] = [];
   if (includeHostedLayers) {
-    const layersRootDir = path.join(outputDir, "hosted-layers");
+    const layersRootDir = path.join(generationDir, "hosted-layers");
     fs.mkdirSync(layersRootDir, { recursive: true });
 
     for (const item of scan.hostedFeatureServices) {
@@ -272,7 +288,7 @@ export async function runContentExport(options: ContentExportOptions): Promise<C
       const serviceMetadataPath = path.join(serviceDir, "service-metadata.json");
       fs.writeFileSync(serviceMetadataPath, stringifyArtifact(serviceMetadata), "utf8");
 
-      const layers = asArray(serviceMetadata.layers);
+      const layers = [...asArray(serviceMetadata.layers), ...asArray(serviceMetadata.tables)];
       const exportedLayers: ExportedHostedLayerEntry[] = [];
       for (const layerValue of layers) {
         const layer = asRecord(layerValue, "Hosted layer metadata");
@@ -285,18 +301,21 @@ export async function runContentExport(options: ContentExportOptions): Promise<C
         fs.writeFileSync(layerMetadataPath, stringifyArtifact(layerMetadata), "utf8");
 
         let featureCount: number | undefined;
+        let sourceFeatureCount: number | undefined;
         let featureSetPath: string | undefined;
         let geoJsonPath: string | undefined;
 
         if (includeFeatures) {
-          const featureSet = await queryAllLayerFeatures({
+          const { featureSet, totalCount } = await queryAllLayerFeatures({
             layerUrl,
             token: options.token,
             fetchFn,
             pageSize: options.layerQueryPageSize ?? DEFAULT_LAYER_QUERY_PAGE_SIZE,
             maxFeatures: options.maxFeaturesPerLayer,
+            metadata: asRecord(layerMetadata, "Layer metadata"),
           });
 
+          sourceFeatureCount = totalCount;
           featureCount = featureSet.features.length;
           const featureSetFilePath = path.join(serviceDir, `layer-${layerId}.features.esri.json`);
           fs.writeFileSync(featureSetFilePath, stringifyArtifact(featureSet), "utf8");
@@ -315,6 +334,7 @@ export async function runContentExport(options: ContentExportOptions): Promise<C
           layerName,
           layerMetadataPath: path.relative(outputDir, layerMetadataPath),
           featureCount,
+          sourceFeatureCount,
           featureSetPath,
           geoJsonPath,
         });
@@ -338,7 +358,10 @@ export async function runContentExport(options: ContentExportOptions): Promise<C
   };
 
   const manifestPath = path.join(outputDir, "content-export-manifest.json");
-  fs.writeFileSync(manifestPath, stringifyArtifact(manifest), "utf8");
+  const stagedManifest = path.join(generationDir, "manifest.tmp");
+  fs.writeFileSync(stagedManifest, stringifyArtifact(manifest), "utf8");
+
+  fs.renameSync(stagedManifest, manifestPath);
 
   return {
     generatedAt: new Date().toISOString(),
@@ -398,7 +421,7 @@ export async function runContentImport(options: ContentImportOptions): Promise<C
             tableName,
             status: "completed",
             job,
-            sourceFeatureCount: layer.featureCount,
+            sourceFeatureCount: layer.sourceFeatureCount ?? layer.featureCount,
           });
         } catch (error) {
           importedHostedLayers.push({
@@ -407,7 +430,7 @@ export async function runContentImport(options: ContentImportOptions): Promise<C
             tableName,
             status: "failed",
             errorMessage: error instanceof Error ? error.message : String(error),
-            sourceFeatureCount: layer.featureCount,
+            sourceFeatureCount: layer.sourceFeatureCount ?? layer.featureCount,
           });
         }
       }
@@ -475,6 +498,7 @@ export async function runContentImport(options: ContentImportOptions): Promise<C
     outputDir,
     targetBaseUrl: sanitizeUrlForPersistence(options.targetBaseUrl) ?? "",
     manifestPath,
+    selection: { hostedLayers: includeHostedLayers, webMaps: includeWebMaps },
     importedHostedLayers,
     importedWebMaps,
     summary: {
@@ -511,11 +535,26 @@ export function runContentReconcile(options: ContentReconcileOptions): ContentRe
   const layerFeatureCountByKey = new Map<string, number | undefined>();
   for (const service of manifest.hostedFeatureServices) {
     for (const layer of service.layers) {
-      layerFeatureCountByKey.set(makeLayerKey(service.itemId, layer.layerId), layer.featureCount);
+      layerFeatureCountByKey.set(
+        makeLayerKey(service.itemId, layer.layerId),
+        layer.sourceFeatureCount ?? layer.featureCount,
+      );
     }
   }
 
+  const reportedLayers = new Set<string>();
   const hostedLayers: ReconciledHostedLayerReport[] = importReport.importedHostedLayers.map((layer) => {
+    const key = makeLayerKey(layer.itemId, layer.layerId);
+    if (!layerFeatureCountByKey.has(key) || reportedLayers.has(key) || importReport.selection?.hostedLayers === false) {
+      return {
+        itemId: layer.itemId,
+        layerId: layer.layerId,
+        tableName: layer.tableName,
+        status: "fail",
+        reason: "Unexpected or repeated layer in import report.",
+      };
+    }
+    reportedLayers.add(key);
     if (layer.status !== "completed") {
       return {
         itemId: layer.itemId,
@@ -531,12 +570,23 @@ export function runContentReconcile(options: ContentReconcileOptions): ContentRe
     const targetProcessedCount = layer.job?.featuresProcessed;
 
     if (
-      sourceFeatureCount !== undefined &&
-      targetProcessedCount !== undefined &&
-      Number.isFinite(sourceFeatureCount) &&
-      Number.isFinite(targetProcessedCount) &&
-      sourceFeatureCount !== targetProcessedCount
+      !Number.isSafeInteger(sourceFeatureCount) ||
+      (sourceFeatureCount ?? -1) < 0 ||
+      !Number.isSafeInteger(targetProcessedCount) ||
+      (targetProcessedCount ?? -1) < 0
     ) {
+      return {
+        itemId: layer.itemId,
+        layerId: layer.layerId,
+        tableName: layer.tableName,
+        status: "manual",
+        sourceFeatureCount,
+        targetProcessedCount,
+        reason: "Source and processed counts are required for report reconciliation.",
+      };
+    }
+
+    if (sourceFeatureCount !== targetProcessedCount) {
       return {
         itemId: layer.itemId,
         layerId: layer.layerId,
@@ -553,13 +603,44 @@ export function runContentReconcile(options: ContentReconcileOptions): ContentRe
       layerId: layer.layerId,
       tableName: layer.tableName,
       status: "pass",
+      reason: "Export and import report counts agree. Use layer reconciliation to verify published features.",
       sourceFeatureCount,
       targetProcessedCount,
     };
   });
 
+  if (importReport.selection?.hostedLayers !== false) {
+    for (const service of manifest.hostedFeatureServices) {
+      for (const layer of service.layers) {
+        if (!reportedLayers.has(makeLayerKey(service.itemId, layer.layerId))) {
+          hostedLayers.push({
+            itemId: service.itemId,
+            layerId: layer.layerId,
+            tableName: "",
+            status: importReport.selection?.hostedLayers ? "fail" : "manual",
+            reason: "Exported layer is missing from import report.",
+          });
+        }
+      }
+    }
+  }
+  const expectedMaps = new Set(manifest.webMaps.map((map) => map.itemId));
+  const reportedMaps = new Set<string>();
   const webMaps: ReconciledWebMapReport[] = importReport.importedWebMaps.map((webMap) => {
-    if (webMap.status === "failed") {
+    if (
+      !expectedMaps.has(webMap.itemId) ||
+      reportedMaps.has(webMap.itemId) ||
+      importReport.selection?.webMaps === false
+    ) {
+      return {
+        itemId: webMap.itemId,
+        title: webMap.title,
+        status: "fail",
+        reason: "Unexpected or repeated web map in import report.",
+      };
+    }
+    reportedMaps.add(webMap.itemId);
+    if (webMap.status !== "converted") {
       return {
         itemId: webMap.itemId,
         title: webMap.title,
@@ -587,6 +668,18 @@ export function runContentReconcile(options: ContentReconcileOptions): ContentRe
     };
   });
 
+  if (importReport.selection?.webMaps !== false) {
+    for (const map of manifest.webMaps) {
+      if (!reportedMaps.has(map.itemId)) {
+        webMaps.push({
+          itemId: map.itemId,
+          title: map.title,
+          status: importReport.selection?.webMaps ? "fail" : "manual",
+          reason: "Exported web map is missing from import report.",
+        });
+      }
+    }
+  }
   const reportPath = path.resolve(options.outputPath ?? path.join(sourceDir, "content-reconcile-report.json"));
   const report: ContentReconcileReport = {
     generatedAt: new Date().toISOString(),
@@ -596,6 +689,7 @@ export function runContentReconcile(options: ContentReconcileOptions): ContentRe
     hostedLayers,
     webMaps,
     summary: {
+      hostedLayersManual: hostedLayers.filter((layer) => layer.status === "manual").length,
       hostedLayersPassed: hostedLayers.filter((layer) => layer.status === "pass").length,
       hostedLayersFailed: hostedLayers.filter((layer) => layer.status === "fail").length,
       webMapsPassed: webMaps.filter((map) => map.status === "pass").length,
@@ -679,6 +773,9 @@ async function searchPortalItems(
     if (!nextStart || nextStart <= 0) {
       break;
     }
+    if (!Number.isSafeInteger(nextStart) || nextStart <= start) {
+      throw new Error("Portal pagination did not advance.");
+    }
     start = nextStart;
   }
 
@@ -696,11 +793,13 @@ function toContentPortalItemSummary(item: PortalSearchItem): ContentPortalItemSu
 }
 
 interface ArcGisFeatureSet {
+  hasZ?: boolean;
+  hasM?: boolean;
   geometryType?: string;
   spatialReference?: Record<string, unknown>;
   features: Array<{
     attributes?: Record<string, unknown>;
-    geometry?: Record<string, unknown>;
+    geometry?: Record<string, unknown> | null;
   }>;
 }
 
@@ -710,67 +809,92 @@ async function queryAllLayerFeatures(options: {
   fetchFn: typeof fetch;
   pageSize: number;
   maxFeatures?: number;
-}): Promise<ArcGisFeatureSet> {
-  const features: Array<{ attributes?: Record<string, unknown>; geometry?: Record<string, unknown> }> = [];
-  let geometryType: string | undefined;
-  let spatialReference: Record<string, unknown> | undefined;
-
-  let offset = 0;
-
-  for (;;) {
-    const payload = await fetchArcGisJson(
-      options.fetchFn,
-      `${normalizeBaseUrl(options.layerUrl)}/query`,
-      options.token,
-      {
-        where: "1=1",
-        outFields: "*",
-        returnGeometry: "true",
-        resultOffset: String(offset),
-        resultRecordCount: String(options.pageSize),
-      },
+  metadata: Record<string, unknown>;
+}): Promise<{ featureSet: ArcGisFeatureSet; totalCount: number }> {
+  const queryUrl = `${normalizeBaseUrl(options.layerUrl)}/query`;
+  const query = async (params: Record<string, string>) =>
+    asRecord(await fetchArcGisJson(options.fetchFn, queryUrl, options.token, params), "Layer query response");
+  const count = (await query({ where: "1=1", returnCountOnly: "true" })).count;
+  const inventory = await query({ where: "1=1", returnIdsOnly: "true" });
+  const ids = inventory.objectIds;
+  if (
+    typeof count !== "number" ||
+    !Number.isSafeInteger(count) ||
+    count < 0 ||
+    !Array.isArray(ids) ||
+    ids.length !== count ||
+    inventory.exceededTransferLimit ||
+    !ids.every(Number.isSafeInteger) ||
+    new Set(ids).size !== count
+  ) {
+    throw new Error(
+      "Layer count and object ID inventory disagree or contain unsupported IDs. Use a verified backing file.",
     );
-
-    const response = asRecord(payload, "Layer query response");
-    if (!geometryType) {
-      geometryType = readOptionalString(response, "geometryType");
-    }
-    if (!spatialReference) {
-      const sr = response.spatialReference;
-      if (isRecord(sr)) {
-        spatialReference = sr;
-      }
-    }
-
-    const pageFeatures = asArray(response.features).map((value) => asRecord(value, "Feature"));
-    if (pageFeatures.length === 0) {
-      break;
-    }
-
-    for (const feature of pageFeatures) {
-      const attributes = isRecord(feature.attributes) ? feature.attributes : undefined;
-      const geometry = isRecord(feature.geometry) ? feature.geometry : undefined;
-      features.push({ attributes, geometry });
-    }
-
-    if (options.maxFeatures !== undefined && features.length >= options.maxFeatures) {
-      features.splice(options.maxFeatures);
-      break;
-    }
-
-    const exceededTransferLimit = response.exceededTransferLimit === true;
-    if (!exceededTransferLimit && pageFeatures.length < options.pageSize) {
-      break;
-    }
-
-    offset += pageFeatures.length;
+  }
+  const oid =
+    readOptionalString(inventory, "objectIdFieldName") ?? readOptionalString(options.metadata, "objectIdField") ?? "";
+  if (!oid && count > 0) throw new Error("Layer did not identify its object ID field.");
+  const serverLimit = readOptionalNumber(options.metadata, "maxRecordCount");
+  // Bound the GET URL even when sparse IDs occupy 16 digits each.
+  const batchSize = Math.min(100, options.pageSize, serverLimit ?? 100);
+  if (
+    !Number.isSafeInteger(batchSize) ||
+    batchSize < 1 ||
+    (options.maxFeatures !== undefined && (!Number.isSafeInteger(options.maxFeatures) || options.maxFeatures < 0))
+  ) {
+    throw new Error("Invalid layer export page size or feature limit.");
   }
 
-  return {
-    geometryType,
-    spatialReference,
-    features,
+  const selected = ids.slice(0, options.maxFeatures);
+  const featureSet: ArcGisFeatureSet = {
+    geometryType: readOptionalString(options.metadata, "geometryType"),
+    hasZ: options.metadata.hasZ === true,
+    hasM: options.metadata.hasM === true,
+    features: [],
   };
+  for (let offset = 0; offset < selected.length; offset += batchSize) {
+    const batch = selected.slice(offset, offset + batchSize);
+    const response = await query({
+      objectIds: batch.join(","),
+      outFields: "*",
+      returnGeometry: "true",
+      outSR: "4326",
+      returnZ: "true",
+      returnM: "true",
+      returnTrueCurves: "true",
+    });
+    if (!Array.isArray(response.features)) throw new Error("Layer did not return a feature page.");
+    const pending = new Set(batch);
+    const geometryType = readOptionalString(response, "geometryType");
+    if (featureSet.geometryType && geometryType && featureSet.geometryType !== geometryType) {
+      throw new Error("Layer geometry type changed during export.");
+    }
+    featureSet.geometryType ??= geometryType;
+    featureSet.hasZ ||= response.hasZ === true;
+    featureSet.hasM ||= response.hasM === true;
+    const firstGeometry = response.features[0]?.geometry;
+    const pageSr = response.spatialReference ?? firstGeometry?.spatialReference;
+    for (const value of response.features) {
+      const row = asRecord(value, "Feature");
+      const attributes = asRecord(row.attributes, "Feature attributes");
+      if (!pending.delete(attributes[oid])) throw new Error("Layer returned an unexpected or repeated object ID.");
+      const geometry = row.geometry == null ? row.geometry : asRecord(row.geometry, "Feature geometry");
+      if (geometry) {
+        const sr = asRecord(geometry.spatialReference ?? pageSr, "Feature page spatial reference");
+        if (featureSet.spatialReference && !sameSpatialReference(sr, featureSet.spatialReference)) {
+          throw new Error("Layer spatial reference changed during export.");
+        }
+        featureSet.spatialReference ??= sr;
+      }
+      featureSet.features.push({ attributes, geometry });
+    }
+    if (pending.size) throw new Error("Layer did not return all requested object IDs.");
+  }
+  return { featureSet, totalCount: count };
+}
+
+function sameSpatialReference(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  return Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((key) => a[key] === b[key]);
 }
 
 interface GeoJsonFeature {
@@ -797,6 +921,10 @@ type GeoJsonMultiPolygon = {
   coordinates: GeoJsonPosition[][][];
 };
 interface PolygonRingNode {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
   positions: GeoJsonPosition[];
   absoluteArea: number;
   parentIndex: number;
@@ -805,7 +933,21 @@ interface PolygonRingNode {
 
 function convertEsriFeatureSetToGeoJson(featureSet: ArcGisFeatureSet): GeoJsonFeatureCollection | undefined {
   const geometryType = featureSet.geometryType;
-  if (!geometryType) {
+  const wgs84 = (sr: unknown) => isRecord(sr) && (sr.latestWkid ?? sr.wkid) === 4326;
+  if (
+    !geometryType ||
+    featureSet.hasZ ||
+    featureSet.hasM ||
+    featureSet.features.some(
+      ({ geometry }) =>
+        geometry &&
+        (!wgs84(geometry.spatialReference ?? featureSet.spatialReference) ||
+          "curvePaths" in geometry ||
+          "curveRings" in geometry ||
+          "z" in geometry ||
+          "m" in geometry),
+    )
+  ) {
     return undefined;
   }
 
@@ -815,6 +957,7 @@ function convertEsriFeatureSetToGeoJson(featureSet: ArcGisFeatureSet): GeoJsonFe
     geometry: convertEsriGeometryToGeoJson(feature.geometry, geometryType),
   }));
 
+  if (features.some((row, i) => featureSet.features[i].geometry && !row.geometry)) return undefined;
   return {
     type: "FeatureCollection",
     features,
@@ -822,7 +965,7 @@ function convertEsriFeatureSetToGeoJson(featureSet: ArcGisFeatureSet): GeoJsonFe
 }
 
 function convertEsriGeometryToGeoJson(
-  geometry: Record<string, unknown> | undefined,
+  geometry: Record<string, unknown> | null | undefined,
   geometryType: string,
 ): { type: string; coordinates: unknown } | null {
   if (!geometry) {
@@ -830,37 +973,30 @@ function convertEsriGeometryToGeoJson(
   }
 
   if (geometryType === "esriGeometryPoint") {
-    const x = asNumber(geometry.x);
-    const y = asNumber(geometry.y);
-    if (x === undefined || y === undefined) {
-      return null;
-    }
-    return { type: "Point", coordinates: [x, y] };
+    const coordinates = asCoordinatePair([geometry.x, geometry.y]);
+    return coordinates ? { type: "Point", coordinates } : null;
   }
-
   if (geometryType === "esriGeometryMultipoint") {
-    const points = asArray(geometry.points)
-      .map((value) => asCoordinatePair(value))
-      .filter((value): value is [number, number] => value !== undefined);
-    return { type: "MultiPoint", coordinates: points };
+    const coordinates = asCoordinateArray(geometry.points);
+    return coordinates ? { type: "MultiPoint", coordinates } : null;
   }
-
-  if (geometryType === "esriGeometryPolyline") {
-    const paths = asArray(geometry.paths)
-      .map((value) => asCoordinateArray(value))
-      .filter((value): value is number[][] => value.length > 0);
-
-    if (paths.length === 1) {
-      return { type: "LineString", coordinates: paths[0] };
+  if (geometryType === "esriGeometryPolyline" || geometryType === "esriGeometryPolygon") {
+    const polygon = geometryType === "esriGeometryPolygon";
+    const parts = polygon ? geometry.rings : geometry.paths;
+    if (!Array.isArray(parts) || parts.length === 0) return null;
+    const coordinates: GeoJsonPosition[][] = [];
+    for (const part of parts) {
+      const positions = asCoordinateArray(part);
+      if (!positions || positions.length < (polygon ? 4 : 2)) return null;
+      const first = positions[0];
+      const last = positions[positions.length - 1];
+      if (polygon && (first[0] !== last[0] || first[1] !== last[1])) return null;
+      coordinates.push(positions);
     }
-    return { type: "MultiLineString", coordinates: paths };
-  }
-
-  if (geometryType === "esriGeometryPolygon") {
-    const rings = asArray(geometry.rings)
-      .map((value) => asCoordinateArray(value))
-      .filter((value): value is number[][] => value.length > 0);
-    return convertPolygonRings(rings);
+    if (polygon) return convertPolygonRings(coordinates);
+    return coordinates.length === 1
+      ? { type: "LineString", coordinates: coordinates[0] }
+      : { type: "MultiLineString", coordinates };
   }
 
   return null;
@@ -878,37 +1014,23 @@ function computeRingSignedArea(ring: readonly number[][]): number {
     if (!current || !next) {
       continue;
     }
-    area += current[0] * next[1] - next[0] * current[1];
+    area += (current[0] - ring[0][0]) * (next[1] - ring[0][1]) - (next[0] - ring[0][0]) * (current[1] - ring[0][1]);
   }
 
   return area / 2;
 }
 
 function isPointOnSegment(point: GeoJsonPosition, segmentStart: GeoJsonPosition, segmentEnd: GeoJsonPosition): boolean {
-  const epsilon = 1e-9;
-  const crossProduct =
-    (point[0] - segmentStart[0]) * (segmentEnd[1] - segmentStart[1]) -
-    (point[1] - segmentStart[1]) * (segmentEnd[0] - segmentStart[0]);
-
-  if (Math.abs(crossProduct) > epsilon) {
-    return false;
-  }
-
-  const dotProduct =
-    (point[0] - segmentStart[0]) * (segmentEnd[0] - segmentStart[0]) +
-    (point[1] - segmentStart[1]) * (segmentEnd[1] - segmentStart[1]);
-  if (dotProduct < -epsilon) {
-    return false;
-  }
-
-  const segmentLengthSquared =
-    (segmentEnd[0] - segmentStart[0]) * (segmentEnd[0] - segmentStart[0]) +
-    (segmentEnd[1] - segmentStart[1]) * (segmentEnd[1] - segmentStart[1]);
-
-  return dotProduct - segmentLengthSquared <= epsilon;
+  const [x, y] = point;
+  const [ax, ay] = segmentStart;
+  const [bx, by] = segmentEnd;
+  if (x < Math.min(ax, bx) || x > Math.max(ax, bx) || y < Math.min(ay, by) || y > Math.max(ay, by)) return false;
+  const left = (x - ax) * (by - ay);
+  const right = (y - ay) * (bx - ax);
+  return Math.abs(left - right) <= Number.EPSILON * (Math.abs(left) + Math.abs(right));
 }
 
-function isPointInsideRing(point: GeoJsonPosition, ring: readonly number[][]): boolean {
+function isPointInsideRing(point: GeoJsonPosition, ring: readonly number[][]): boolean | undefined {
   if (ring.length < 3) {
     return false;
   }
@@ -922,7 +1044,7 @@ function isPointInsideRing(point: GeoJsonPosition, ring: readonly number[][]): b
     }
 
     if (isPointOnSegment(point, previous, current)) {
-      return true;
+      return undefined;
     }
 
     const intersects =
@@ -936,10 +1058,24 @@ function isPointInsideRing(point: GeoJsonPosition, ring: readonly number[][]): b
   return isInside;
 }
 
+function ringContains(parent: PolygonRingNode, child: PolygonRingNode): boolean {
+  if (child.minX < parent.minX || child.maxX > parent.maxX || child.minY < parent.minY || child.maxY > parent.maxY)
+    return false;
+  // Valid polygon rings can touch at a vertex. A point on their boundary cannot establish containment.
+  for (let i = 1; i < child.positions.length; i++) {
+    const a = child.positions[i - 1];
+    const b = child.positions[i];
+    const inside =
+      isPointInsideRing(a, parent.positions) ??
+      isPointInsideRing([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], parent.positions);
+    if (inside !== undefined) return inside;
+  }
+  return false;
+}
+
 function findContainingRingIndex(nodes: readonly PolygonRingNode[], currentIndex: number): number {
   const current = nodes[currentIndex];
-  const samplePoint = current?.positions[0];
-  if (!samplePoint) {
+  if (!current?.positions.length) {
     return -1;
   }
 
@@ -952,11 +1088,7 @@ function findContainingRingIndex(nodes: readonly PolygonRingNode[], currentIndex
     }
 
     const candidate = nodes[index];
-    if (
-      !candidate ||
-      candidate.absoluteArea <= current.absoluteArea ||
-      !isPointInsideRing(samplePoint, candidate.positions)
-    ) {
+    if (!candidate || candidate.absoluteArea <= current.absoluteArea || !ringContains(candidate, current)) {
       continue;
     }
 
@@ -973,11 +1105,17 @@ function createPolygonRingNodes(rings: readonly number[][][]): PolygonRingNode[]
   const nodes = rings.map((ring): PolygonRingNode => {
     const positions = ring as GeoJsonPosition[];
     const area = computeRingSignedArea(positions);
-    return {
-      positions,
-      absoluteArea: Math.abs(area),
-      parentIndex: -1,
-    };
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const [x, y] of positions) {
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+    return { minX, minY, maxX, maxY, positions, absoluteArea: Math.abs(area), parentIndex: -1 };
   });
 
   for (let index = 0; index < nodes.length; index += 1) {
@@ -1078,27 +1216,26 @@ function rewindRingForGeoJson(ring: readonly GeoJsonPosition[], exterior: boolea
 }
 
 function asCoordinatePair(value: unknown): [number, number] | undefined {
-  if (!Array.isArray(value) || value.length < 2) {
+  if (!Array.isArray(value) || value.length !== 2) {
     return undefined;
   }
   const x = asNumber(value[0]);
   const y = asNumber(value[1]);
-  if (x === undefined || y === undefined) {
+  if (x === undefined || y === undefined || Math.abs(x) > 180 || Math.abs(y) > 90) {
     return undefined;
   }
   return [x, y];
 }
 
-function asCoordinateArray(value: unknown): number[][] {
+function asCoordinateArray(value: unknown): GeoJsonPosition[] | undefined {
   if (!Array.isArray(value)) {
-    return [];
+    return undefined;
   }
-  const coords: number[][] = [];
+  const coords: GeoJsonPosition[] = [];
   for (const item of value) {
     const pair = asCoordinatePair(item);
-    if (pair) {
-      coords.push(pair);
-    }
+    if (!pair) return undefined;
+    coords.push(pair);
   }
   return coords;
 }

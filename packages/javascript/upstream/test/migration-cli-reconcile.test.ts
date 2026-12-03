@@ -34,6 +34,23 @@ beforeAll(async () => {
 
     const url = new URL(req.url, "http://localhost");
     const isSource = url.pathname.startsWith("/source/");
+    if (url.pathname.includes("/mapped/")) {
+      const correct = url.pathname.endsWith(isSource ? "/MapServer/7/query" : "/FeatureServer/2/query");
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify(
+          correct
+            ? {
+                count: 1,
+                objectIdFieldName: "OID",
+                objectIds: [isSource ? 3 : 9],
+                features: [{ attributes: { OID: isSource ? 3 : 9 }, geometry: { x: 1, y: 2 } }],
+              }
+            : { error: { code: 404 } },
+        ),
+      );
+      return;
+    }
     const isCount = url.searchParams.get("returnCountOnly") === "true";
     const isFailureTarget = url.searchParams.get("where") === "status = 'mismatch'";
 
@@ -87,6 +104,23 @@ afterAll(async () => {
 });
 
 describe("migration cli reconcile", () => {
+  it("fails strict ID parity on the mapped target endpoint", { timeout: 60_000 }, async () => {
+    ensureBuiltCliArtifacts();
+    const result = await runCli([
+      "reconcile",
+      "--source-service-url",
+      `${baseUrl}/source/rest/services/mapped/MapServer/7`,
+      "--target-base-url",
+      `${baseUrl}/target`,
+      "--target-service-id",
+      "mapped",
+      "--target-layer-id",
+      "2",
+      "--verify-object-ids",
+    ]);
+    expect(result.status).toBe(2);
+    expect(result.stdout).toContain("object-ids:fail");
+  });
   it("returns exit code 0 when reconciliation checks pass", { timeout: 60_000 }, async () => {
     ensureBuiltCliArtifacts();
     const result = await runCli([

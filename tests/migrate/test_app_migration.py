@@ -104,6 +104,28 @@ def test_map_viewer_layer_links_resolve_on_original_portal(tmp_path, monkeypatch
     assert [action["source"] for action in imports] == [ROOT + "/4", ROOT + "/6"]
 
 
+@pytest.mark.parametrize(
+    "kind,suffix", [("maps", "/about"), ("apps", "/explore"), ("maps", "")]
+)
+@pytest.mark.parametrize("override", [None, "https://city.example/portal"])
+def test_hub_link_uses_item_api_without_fetching_host(
+    tmp_path, monkeypatch, kind, suffix, override
+):
+    item = "c" * 32
+    url = f"https://open-data.example/{kind}/{item}{suffix}"
+    endpoints = []
+
+    def get_json(self, path):
+        assert self.portal_url.rstrip("/") == (override or "https://www.arcgis.com")
+        endpoints.append(path)
+        return {"type": "Web Map"} if path.endswith(item) else {}
+
+    monkeypatch.setattr(app_plan.PortalClient, "get_json", get_json)
+    args = ["app", url, "--target", TARGET, "--output", str(tmp_path / "review")]
+    assert main(args + (["--portal", override] if override else [])) == 0
+    assert endpoints == [f"content/items/{item}", f"content/items/{item}/data"]
+
+
 @pytest.mark.parametrize("layers", ["", "bad", "a" * 32 + ",bad"])
 def test_map_viewer_invalid_layer_is_not_omitted(tmp_path, layers):
     url = "https://city.example/apps/mapviewer/index.html?layers=" + layers
@@ -154,6 +176,59 @@ def test_import_rejects_malformed_reviewed_crs(invalid):
     action["request"]["targetSrid"] = invalid
     with pytest.raises(app_run.MigrationError):
         app_run.checked_import(action)
+
+
+@pytest.mark.parametrize(
+    "profile,shape,count,mode,expected",
+    [
+        (False, "Point", 5, "honua-native", "review"),
+        (True, "Point", 0, "honua-compat", "GeoServices REST"),
+        (True, "Point", 50_000, "honua-native", "gRPC"),
+        (True, "Polygon", 10_001, "honua-native", "PMTiles"),
+        (True, "Point", True, "honua-native", "review"),
+    ],
+)
+def test_delivery_plan_counts_only_when_requested(
+    tmp_path, monkeypatch, profile, shape, count, mode, expected
+):
+    layer = ROOT + "/3"
+    calls = []
+
+    def get_json(self, path, params=None):
+        calls.append((path, params))
+        if path == layer:
+            return {
+                "type": "Feature Layer",
+                "geometryType": "esriGeometry" + shape,
+                "maxRecordCount": 100,
+                "spatialReference": {"wkid": 4326},
+            }
+        assert path == layer + "/query"
+        return {"count": count}
+
+    monkeypatch.setattr(app_plan.PortalClient, "get_json", get_json)
+    out = tmp_path / "plan.json"
+    args = [
+        "plan",
+        "create",
+        layer,
+        "--target",
+        TARGET,
+        "--output",
+        str(out),
+        "--mode",
+        mode,
+    ]
+    assert main(args + (["--profile-delivery"] if profile else [])) == 0
+    (item,) = json.loads(out.read_text())["actions"][0]["formatCandidates"]
+    assert item["byWorkload"]["readOnlyMap"] == expected
+    assert item["byWorkload"]["analyticalScan"] == "GeoParquet"
+    assert item["featureCount"] == (count if profile and type(count) is int else None)
+    assert calls == [(layer, None)] + (
+        [(layer + "/query", {"where": "1=1", "returnCountOnly": "true"})]
+        if profile
+        else []
+    )
 
 
 def test_webmap_constructor_with_portal_item(tmp_path):

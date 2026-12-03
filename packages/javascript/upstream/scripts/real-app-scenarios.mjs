@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { townCheckpoints } from "./real-app-evidence.mjs";
 
 async function rows(locator) {
   await locator.first().waitFor();
@@ -277,34 +278,52 @@ async function heritageChart(page) {
   return { initial, highlighted: point.id };
 }
 
-async function townsPan(page) {
-  // Read the polygons actually drawn in the viewport after each keyboard pan.
+async function townsPan(page, _interaction, deliveredReadCount) {
+  await page.waitForFunction(() => window.map?._loaded);
+  const checkpoints = [];
+  // A buffered load can be triggered partway through the keyboard pan and still cover its end.
+  const camera = await page.evaluateHandle(() => {
+    const buffered = [];
+    function record() {
+      const area = window.map.getBounds().pad(0.5);
+      const bounds = [area.getWest(), area.getSouth(), area.getEast(), area.getNorth()];
+      if (!bounds.every((v, i) => v === buffered.at(-1)?.[i])) buffered.push(bounds);
+    }
+    record();
+    window.map.on("move moveend", record);
+    return { take: () => buffered.splice(0), stop: () => window.map.off("move moveend", record) };
+  });
   const settle = async () => {
     let last, since;
     for (let i = 0; i < 100; i++) {
-      const ids = await page.evaluate(() => {
+      const snapshot = await page.evaluate(() => {
         const ids = new Set();
-        window.map?.eachLayer?.(layer => {
+        const area = window.map.getBounds();
+        window.map.eachLayer(layer => {
           if (!(layer instanceof L.Polygon) || !layer.getElement()?.getAttribute("d") ||
-              !layer.getBounds().intersects(window.map.getBounds())) return;
+              !layer.getBounds().intersects(area)) return;
           const id = Object.entries(layer.feature?.properties || {}).find(([k]) => k.toUpperCase() === "GEOID10")?.[1];
           if (id != null) ids.add(String(id));
         });
-        return [...ids].sort();
+        return { ids: [...ids].sort(), viewport: [area.getWest(), area.getSouth(), area.getEast(), area.getNorth()] };
       });
-      if (ids.length && JSON.stringify(ids) === last) {
-        if (Date.now() - since >= 1600) return ids;
+      const value = JSON.stringify(snapshot);
+      if (snapshot.ids.length && value === last) {
+        const readEnd = deliveredReadCount?.();
+        if (Date.now() - since >= 1600 && (!deliveredReadCount || readEnd > (checkpoints.at(-1)?.readEnd ?? 0))) {
+          const buffered = await camera.evaluate(tracker => tracker.take());
+          checkpoints.push({ readEnd, buffered, viewport: snapshot.viewport });
+          return snapshot.ids;
+        }
       } else {
         since = Date.now();
-        last = JSON.stringify(ids);
+        last = value;
       }
       await page.waitForTimeout(200);
     }
     assert.fail("Town polygons did not settle");
   };
-  const initial = await settle();
   const map = page.locator("#map");
-  await map.focus();
   async function pan(key) {
     for (let i = 0; i < 12; i++) {
       await map.press(key);
@@ -312,11 +331,18 @@ async function townsPan(page) {
     }
     return settle();
   }
-  const east = await pan("ArrowRight");
-  assert.notDeepEqual(east, initial);
-  const restored = await pan("ArrowLeft");
-  assert.deepEqual(restored, initial);
-  return { initial, east, restored };
+  try {
+    const initial = await settle();
+    await map.focus();
+    const east = await pan("ArrowRight");
+    assert.notDeepEqual(east, initial);
+    const restored = await pan("ArrowLeft");
+    assert.deepEqual(restored, initial);
+    return { initial, east, restored, [townCheckpoints]: checkpoints };
+  } finally {
+    await camera.evaluate(tracker => { tracker.stop(); });
+    await camera.dispose();
+  }
 }
 
 export const scenarios = { "towns-pan": townsPan, "heritage-chart": heritageChart, finder, "finder-boundary": page => finder(page, { boundary: true }), "city-count": cityCount, "city-filter": cityFilter, dashboard, "interactive-filter": interactive,

@@ -166,7 +166,7 @@ try {
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   const interaction = { ...config.interaction };
   observation = await Promise.race([
-    scenarios[config.sample](page, interaction),
+    scenarios[config.sample](page, interaction, config.phase === "honua-native" ? () => reads.length : undefined),
     new Promise((_, reject) => setTimeout(() => reject(Error("Scenario timed out")), 120000).unref()),
   ]);
   if (interaction.point) report.interaction = interaction;

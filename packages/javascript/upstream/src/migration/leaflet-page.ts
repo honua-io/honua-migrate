@@ -23,7 +23,7 @@ function layerScripts(target: string, fields: string[]): string {
   return `<script>
 globalThis.honuaLeafletMigration = {};
 globalThis.honuaLeafletMigration.ready = new Promise(resolve => { globalThis.honuaLeafletMigration.install = resolve; });
-globalThis.honuaLeafletMigration.layer = function(service, index) {
+globalThis.honuaLeafletMigration.layer = function(service, index, where = "1=1") {
   const group = L.geoJSON();
   group.eachFeature = group.eachLayer;
   group.eachActiveFeature = function(callback, context) {
@@ -43,7 +43,7 @@ globalThis.honuaLeafletMigration.layer = function(service, index) {
     let completed = false;
     try {
       const load = await globalThis.honuaLeafletMigration.ready;
-      const rows = await load(service, index, area);
+      const rows = await load(service, index, area, where);
       if (requestGeneration === generation && area.contains(map.getBounds())) {
         group.clearLayers();
         group.addData(rows);
@@ -75,7 +75,7 @@ globalThis.honuaLeafletMigration.layer = function(service, index) {
 import { HonuaClient } from "@honua/sdk/grpc-web";
 import { arcgisToGeoJSON } from "@terraformer/arcgis";
 const client = new HonuaClient({baseUrl: ${jsLiteral(target)}, transport: "grpc-web"});
-globalThis.honuaLeafletMigration.install(async (service, index, area) => {
+globalThis.honuaLeafletMigration.install(async (service, index, area, where) => {
   const layer = client.featureLayer(service, index);
   const rows = new Map();
   const width = area.getEast() - area.getWest(), west = ((area.getWest() + 180) % 360 + 360) % 360 - 180;
@@ -87,7 +87,7 @@ globalThis.honuaLeafletMigration.install(async (service, index, area) => {
     const seen = new Set();
     let offset = 0;
     while (true) {
-      const page = await layer.queryFeatures({where: "1=1", geometry, geometryType: "esriGeometryEnvelope",
+      const page = await layer.queryFeatures({where, geometry, geometryType: "esriGeometryEnvelope",
         outFields: ["*"], outSr: 4326, returnGeometry: true, resultOffset: offset, resultRecordCount: 500});
       for (const record of page.features) {
         const attributes = record.attributes;
@@ -137,6 +137,65 @@ function standaloneAdd(call: ts.CallExpression): boolean {
     method.parent.arguments.length === 1 &&
     ts.isExpressionStatement(method.parent.parent)
   );
+}
+
+type LoadListener = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction;
+
+function inspectableLoadListener(call: ts.CallExpression): LoadListener | undefined {
+  const [event, listener] = call.arguments;
+  if (call.arguments.length !== 2 || !ts.isStringLiteral(event) || event.text !== "load") return;
+  if (ts.isFunctionExpression(listener) || ts.isArrowFunction(listener)) return listener;
+  const scope = call.parent.parent;
+  if (!ts.isIdentifier(listener) || !(ts.isBlock(scope) || ts.isSourceFile(scope))) return;
+
+  const name = listener.text;
+  let definition: LoadListener | undefined;
+  let ambiguous = false;
+  function resolve(node: ts.Node) {
+    if (ts.isIdentifier(node) && node.text === name) {
+      const parent = node.parent;
+      if (ts.isFunctionDeclaration(parent) && parent.name === node && parent.parent === scope) {
+        if (definition) ambiguous = true;
+        definition = parent;
+      } else if (
+        ts.isVariableDeclaration(parent) &&
+        parent.name === node &&
+        (parent.parent.flags & ts.NodeFlags.Const) !== 0 &&
+        parent.parent.parent.parent === scope &&
+        parent.initializer &&
+        (ts.isFunctionExpression(parent.initializer) || ts.isArrowFunction(parent.initializer))
+      ) {
+        if (definition) ambiguous = true;
+        definition = parent.initializer;
+      } else if (!ts.isCallExpression(parent)) {
+        // Includes reassignment and shadowed declarations.
+        ambiguous = true;
+      }
+    }
+    ts.forEachChild(node, resolve);
+  }
+  resolve(scope);
+  return ambiguous ? undefined : definition;
+}
+
+function supportedLoadListener(call: ts.CallExpression): boolean {
+  const listener = inspectableLoadListener(call);
+  if (!listener?.body) return false;
+  const parameters = new Set<string>();
+  for (const parameter of listener.parameters) {
+    if (!ts.isIdentifier(parameter.name) || parameter.initializer) return false;
+    parameters.add(parameter.name.text);
+  }
+  // Esri's event target and callback receiver expose methods absent on L.GeoJSON.
+  // Only carry callbacks whose behavior is independent of those objects.
+  function usesEventOrReceiver(node: ts.Node): boolean {
+    return (
+      node.kind === ts.SyntaxKind.ThisKeyword ||
+      (ts.isIdentifier(node) && (node.text === "arguments" || parameters.has(node.text))) ||
+      !!ts.forEachChild(node, usesEventOrReceiver)
+    );
+  }
+  return !usesEventOrReceiver(listener.body);
 }
 
 export function convertLeafletPage(
@@ -210,23 +269,23 @@ export function convertLeafletPage(
         const name = arg.text as keyof typeof tiles;
         const [service, maxZoom] = tiles[name];
         value = `L.tileLayer("https://services.arcgisonline.com/ArcGIS/rest/services/${service}/MapServer/tile/{z}/{y}/{x}", {maxZoom: ${maxZoom}, attribution: ${jsLiteral(credits[name])}})`;
-      } else if (
-        method.name.text === "featureLayer" &&
-        ts.isObjectLiteralExpression(arg) &&
-        arg.properties.length === 1
-      ) {
-        const url = arg.properties[0];
-        if (
-          !ts.isPropertyAssignment(url) ||
-          !(ts.isIdentifier(url.name) || ts.isStringLiteral(url.name)) ||
-          url.name.text !== "url" ||
-          !ts.isStringLiteral(url.initializer)
-        ) {
-          valid = false;
-          return;
+      } else if (method.name.text === "featureLayer" && ts.isObjectLiteralExpression(arg)) {
+        const options = new Map<string, string>();
+        for (const property of arg.properties) {
+          if (
+            !ts.isPropertyAssignment(property) ||
+            !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ||
+            !["url", "where"].includes(property.name.text) ||
+            !ts.isStringLiteral(property.initializer) ||
+            options.has(property.name.text)
+          ) {
+            valid = false;
+            return;
+          }
+          options.set(property.name.text, property.initializer.text);
         }
-        const key = url.initializer.text.replace(/\/$/, "");
-        if (!Object.hasOwn(bindings, key)) {
+        const key = options.get("url")?.replace(/\/$/, "");
+        if (!key || !Object.hasOwn(bindings, key)) {
           valid = false;
           return;
         }
@@ -236,7 +295,7 @@ export function convertLeafletPage(
           valid = false;
           return;
         }
-        value = `globalThis.honuaLeafletMigration.layer(${jsLiteral(bindings[key].serviceId)}, ${bindings[key].layerId})`;
+        value = `globalThis.honuaLeafletMigration.layer(${jsLiteral(bindings[key].serviceId)}, ${bindings[key].layerId}${options.has("where") ? `, ${jsLiteral(options.get("where"))}` : ""})`;
         featureLayers++;
       } else {
         valid = false;
@@ -262,8 +321,7 @@ export function convertLeafletPage(
         )
           valid = false;
         else if (parent.name.text === "on") {
-          const event = parent.parent.arguments[0];
-          if (!event || !ts.isStringLiteral(event) || event.text !== "load") valid = false;
+          if (!supportedLoadListener(parent.parent)) valid = false;
         } else if (!["eachActiveFeature", "eachFeature", "addTo"].includes(parent.name.text)) valid = false;
       }
     }

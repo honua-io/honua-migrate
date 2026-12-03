@@ -71,6 +71,8 @@ def convert_dataset(
     format_name: str,
     layer: str | None = None,
     max_zoom: int | None = None,
+    *,
+    input_schema: Path | None = None,
 ) -> None:
     formats = {
         "cog": ("COG", ".tif"),
@@ -111,9 +113,25 @@ def convert_dataset(
                 )
             else:
                 # Parquet stores one layer. Refuse ambiguity before the driver can silently choose one.
+                input_options = (
+                    [
+                        "-oo",
+                        "DATE_AS_STRING=YES",
+                        "-oo",
+                        f"OGR_SCHEMA={input_schema.resolve()}",
+                    ]
+                    if input_schema is not None
+                    else []
+                )
                 info = json.loads(
                     _gdal(
-                        "ogrinfo", "-ro", "-json", "-so", "-al", str(source.resolve())
+                        "ogrinfo",
+                        "-ro",
+                        "-json",
+                        "-so",
+                        "-al",
+                        *input_options,
+                        str(source.resolve()),
                     )
                 )
                 names = [
@@ -127,6 +145,22 @@ def convert_dataset(
                     raise typer.BadParameter(
                         "Select one spatial source layer with --layer."
                     )
+                if input_schema is not None:
+                    # Some GDAL versions ignore unsupported open options with a warning.
+                    expected = json.loads(input_schema.read_text())["layers"][0][
+                        "fields"
+                    ]
+                    fields = next(
+                        item["fields"]
+                        for item in info["layers"]
+                        if item["name"] == layer
+                    )
+                    types = {field["name"]: field["type"] for field in fields}
+                    if any(types.get(f["name"]) != f["type"] for f in expected):
+                        raise MigrationError(
+                            "GDAL could not apply the published field types.",
+                            exit_code=EXIT_INPUT_ERROR,
+                        )
                 options = (
                     ["-dsco", f"MAXZOOM={max_zoom}"] if max_zoom is not None else []
                 )
@@ -135,6 +169,8 @@ def convert_dataset(
                     "-f",
                     driver,
                     *options,
+                    *input_options,
+                    *(["-preserve_fid"] if input_schema is not None else []),
                     str(dest),
                     str(source.resolve()),
                     layer,
