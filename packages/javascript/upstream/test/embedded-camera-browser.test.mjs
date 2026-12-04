@@ -8,7 +8,7 @@ import { chromium, devices } from "playwright-core";
 import { build, preview } from "vite";
 import { boundLayerViewer, convertEmbeddedMap } from "../../dist/migration/embedded-map.js";
 import { checkPaintedMarker } from "../scripts/marker-paint.cjs";
-import { cameraErrorPixels, observeLeafletMap, readLeafletCamera, sourceLayerReady } from "../scripts/municipal-browser.mjs";
+import { cameraErrorPixels, checkGardenMarkers, observeLeafletMap, readLeafletCamera, sourceLayerReady } from "../scripts/municipal-browser.mjs";
 
 let root, server, browser, url;
 const cachePath = "/tiles/synthetic/arcgis/rest/services/atlas/VectorTileServer";
@@ -135,6 +135,35 @@ async function paintedCenter(page, offsetX = 0) {
     return [...ctx.getImageData(0,0,1,1).data].slice(0,3);
   }, png);
 }
+
+test("marker diagnostics distinguish a panned map from displaced geometry", async () => {
+  const page = await browser.newPage({viewport:{width:1200,height:800}});
+  try {
+    await observeLeafletMap(page);
+    await page.exposeFunction("readSyntheticPage", () => ({objectIdFieldName:"OID",
+      features:[{attributes:{OID:7, NAME:"Site"}, geometry:{x:30.5,y:30.5}}]}));
+    await page.goto(url + "/unsupported.html");
+    await page.locator('#map[aria-busy="false"]').waitFor();
+    let result;
+    const verify = () => checkGardenMarkers(page, [30,30,31,31], [{"7":[30.5,30.5]}],
+      button => button.click(), view => { result = view; }, {labels:[layerTitle]});
+    assert.equal(await verify(), 1);
+    await page.evaluate(() => window.qualificationMap.panBy([14,9],{animate:false}));
+    await assert.rejects(verify, /projected publisher coordinates/);
+    assert(result.cameraCenterErrorPixels >= 13);
+    assert(result.markerErrorAtActualCameraPixels <= 2);
+    await page.evaluate(() => {
+      const map = window.qualificationMap;
+      map.panBy([-14,-9],{animate:false});
+      map.eachLayer(layer => {
+        if (layer.getElement?.()?.dataset.objectId === "7") layer.setLatLng([30.5,30.55]);
+      });
+    });
+    await assert.rejects(verify, /projected publisher coordinates/);
+    assert(result.cameraCenterErrorPixels <= 2);
+    assert(result.markerErrorAtActualCameraPixels >= 8);
+  } finally { await page.close(); }
+});
 
 // A complete 4096-unit clockwise polygon in a single "area" layer of a vector tile.
 const ring = [9,0,0,26,128,64,0,0,128,64,255,63,0,15];

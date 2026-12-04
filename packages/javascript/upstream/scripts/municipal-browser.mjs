@@ -341,6 +341,14 @@ export async function checkGardenMarkers(page, extent, points, activate, observe
     await renderFrames();
   }
   async function checkLevel(level) {
+    const observed = await page.evaluate(() => {
+      const map = window.qualificationMap;
+      if (!map) return null;
+      const {lng, lat} = map.containerPointToLatLng(map.getSize().divideBy(2));
+      return {center:[lng, lat], zoom:map.getZoom()};
+    });
+    const actualCenter = observed && world(observed.center);
+    let markerError = 0;
     const actual = await paths.evaluateAll(nodes => nodes.map(node => {
       const {x, y, width, height} = node.getBoundingClientRect();
       return [JSON.stringify([node.dataset.overlay, node.dataset.objectId]), {x,y,width,height}];
@@ -361,8 +369,14 @@ export async function checkGardenMarkers(page, extent, points, activate, observe
       if (margin < 0) continue;
       if (rect.width <= 0 || rect.height <= 0) empty++;
       else {
-        const horizontal = Math.abs(rect.x + rect.width / 2 - map.x - x);
-        const vertical = Math.abs(rect.y + rect.height / 2 - map.y - y);
+        const screenX = rect.x + rect.width / 2 - map.x, screenY = rect.y + rect.height / 2 - map.y;
+        const horizontal = Math.abs(screenX - x), vertical = Math.abs(screenY - y);
+        if (observed) {
+          const pixels = 256 * 2 ** observed.zoom;
+          markerError = Math.max(markerError,
+            Math.abs(screenX - map.width / 2 - (position[0] - actualCenter[0]) * pixels),
+            Math.abs(screenY - map.height / 2 - (position[1] - actualCenter[1]) * pixels));
+        }
         if (horizontal > 2 || vertical > 2) displaced++;
         maxHorizontal = Math.max(maxHorizontal, horizontal);
         maxVertical = Math.max(maxVertical, vertical);
@@ -371,8 +385,12 @@ export async function checkGardenMarkers(page, extent, points, activate, observe
     }
     const view = {initialZoom:initial, zoom:level, inView:visible.length, empty, displaced,
       maxHorizontalPixels:Math.ceil(maxHorizontal), maxVerticalPixels:Math.ceil(maxVertical)};
-    const actualZoom = await page.evaluate(() => window.qualificationMap?.getZoom());
-    if (Number.isFinite(actualZoom)) view.actualZoom = actualZoom;
+    if (observed) {
+      view.actualZoom = observed.zoom;
+      view.cameraCenterErrorPixels = Math.ceil(Math.max(Math.abs(actualCenter[0] - center[0]),
+        Math.abs(actualCenter[1] - center[1])) * 256 * 2 ** level);
+      if (visible.length > empty) view.markerErrorAtActualCameraPixels = Math.ceil(markerError);
+    }
     observe(view);
     assert(empty === 0 && displaced === 0, "Marker must appear at the projected publisher coordinates");
     if (visible.length) await checkPaintedMarkers(page, paths, visible, paint => observe({...view, paint}));
