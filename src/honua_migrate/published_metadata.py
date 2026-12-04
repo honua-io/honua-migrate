@@ -379,8 +379,13 @@ def _spatial_differences(source: dict, target: dict, gaps: list[str]) -> dict:
         detail: dict = {}
 
         def compare_fields(original, published, allowed, prefix=""):
+            if path == "service.spatialReference":
+                for name in published.keys() - original.keys():
+                    counts["unexpected"][name if name in allowed else "other"] += 1
             for name, value in original.items():
-                if _preserved({name: value}, published):
+                if (
+                    name in published or path != "service.spatialReference"
+                ) and _preserved({name: value}, published):
                     continue
                 label = prefix + (name if name in allowed else "other")
                 actual = published.get(name)
@@ -426,6 +431,16 @@ def metadata_gaps(source: dict, target: dict) -> list[str]:
             value, actual = properties.get(key), target[scope].get(key)
             if scope == "service" and key == "layerMembership":
                 same = value is not None and value == actual
+            elif (
+                scope == "service"
+                and key == "spatialReference"
+                and isinstance(value, dict)
+            ):
+                same = (
+                    isinstance(actual, dict)
+                    and value.keys() == actual.keys()
+                    and _preserved(value, actual)
+                )
             elif scope == "layer" and key in _DIMENSION_FLAGS:
                 # Declarations can be omitted on both sides or published as the same boolean.
                 same = isinstance(value, bool) and actual is value
@@ -462,7 +477,12 @@ def metadata_gaps(source: dict, target: dict) -> list[str]:
 STYLE_PROPERTIES = ("drawingInfo", "popupInfo", "fields", "copyrightText")
 DISPLAY_PROPERTIES = ("displayField", "minScale", "maxScale", "defaultVisibility")
 AUTHORABLE = (*STYLE_PROPERTIES, *DISPLAY_PROPERTIES)
-SERVICE_AUTHORABLE = ("serviceDescription", "initialExtent", "fullExtent")
+SERVICE_AUTHORABLE = (
+    "serviceDescription",
+    "initialExtent",
+    "fullExtent",
+    "spatialReference",
+)
 
 
 def field_updates(client, path, fields):
@@ -550,8 +570,27 @@ def publication_storage_id(
     return None
 
 
+def accepts_service_reference(target_wkid, reference) -> bool:
+    """Only send a source spelling that describes the target's coordinate system."""
+
+    def wkid(value):
+        if type(value) is not int or not 0 < value <= 2**31 - 1:
+            return None
+        return 3857 if value in {102100, 102113, 900913, 3785} else value
+
+    target = wkid(target_wkid)
+    if target is None or reference is None:
+        return target is not None and reference is None
+    return (
+        isinstance(reference, dict)
+        and reference.keys() <= {"wkid", "latestWkid"}
+        and wkid(reference.get("wkid")) == target
+        and ("latestWkid" not in reference or wkid(reference["latestWkid"]) == target)
+    )
+
+
 def apply_service_metadata(client, path, discovery, changes) -> bool:
-    extents = {
+    declarations = {
         key: changes[name]
         for name, key in (
             ("initialExtent", "geoServicesInitialExtent"),
@@ -561,6 +600,10 @@ def apply_service_metadata(client, path, discovery, changes) -> bool:
         and name in changes
         and (changes[name] is None or isinstance(changes[name], dict))
     }
+    if "spatialReference" in changes and accepts_service_reference(
+        discovery.get("geoServicesSpatialReferenceWkid"), changes["spatialReference"]
+    ):
+        declarations["geoServicesSpatialReference"] = changes["spatialReference"]
     write_description = isinstance(changes.get("serviceDescription"), str)
     description = (
         changes["serviceDescription"]
@@ -568,7 +611,7 @@ def apply_service_metadata(client, path, discovery, changes) -> bool:
         else discovery.get("description")
     )
     if (
-        not (extents or write_description)
+        not (declarations or write_description)
         or (description is not None and not isinstance(description, str))
         or not isinstance(discovery.get("etag"), str)
         or not discovery["etag"]
@@ -586,7 +629,7 @@ def apply_service_metadata(client, path, discovery, changes) -> bool:
                 "title": discovery.get("title"),
                 "keywords": discovery["keywords"],
                 "description": description,
-                **extents,
+                **declarations,
             },
         )
     except MigrationError:

@@ -780,6 +780,19 @@ def test_service_reference_wkid_diagnostic_preserves_exact_verdict(
         assert diagnostics["targetWkidMatchesSourceLatest"] is expected
 
 
+@pytest.mark.parametrize("extra_code", [3857, 4326])
+def test_service_reference_rejects_a_target_only_latest_wkid(extra_code):
+    source = {"service": {"spatialReference": {"wkid": 102100}}}
+    target = {
+        "service": {"spatialReference": {"wkid": 102100, "latestWkid": extra_code}}
+    }
+    gaps = published_metadata.metadata_gaps(source, target)
+    assert gaps == ["service.spatialReference"]
+    assert published_metadata._spatial_differences(source, target, gaps) == {
+        "service.spatialReference": {"unexpected": {"latestWkid": 1}}
+    }
+
+
 def test_field_differences_are_content_free_and_do_not_relax_readback():
     source = [
         {"name": "Id", "type": "integer", "precision": 2, "domain": None},
@@ -1006,6 +1019,7 @@ def test_service_view_requires_support_review_and_independent_public_readback(
         "description": "Keep this",
         "keywords": [],
         "supportsGeoServicesExtents": supports,
+        "geoServicesSpatialReferenceWkid": 3857 if supports else None,
         "affectedPublications": [
             {
                 "serviceName": "roads",
@@ -1026,7 +1040,12 @@ def test_service_view_requires_support_review_and_independent_public_readback(
         spatialReference={"wkid": 102100, "latestWkid": 3857},
     )
     full = dict(xmin=-10, ymin=-11, xmax=20, ymax=21, spatialReference={"wkid": 4326})
-    source_view = {"initialExtent": initial, "fullExtent": full}
+    reference = {"wkid": 102100, "latestWkid": 3857}
+    source_view = {
+        "initialExtent": initial,
+        "fullExtent": full,
+        "spatialReference": reference,
+    }
 
     def read(url, *args, **kwargs):
         written = any(call.request.method == "PUT" for call in responses.calls)
@@ -1055,14 +1074,60 @@ def test_service_view_requires_support_review_and_independent_public_readback(
                 "keywords": [],
                 "geoServicesInitialExtent": initial,
                 "geoServicesFullExtent": full,
+                "geoServicesSpatialReference": reference,
             }
         ]
         if supports and reviewed
         else []
     )
     assert gaps == (
-        [] if public_readback else ["service.fullExtent", "service.initialExtent"]
+        []
+        if public_readback
+        else ["service.fullExtent", "service.initialExtent", "service.spatialReference"]
     )
+
+
+@pytest.mark.parametrize(
+    "target_wkid, reference, eligible",
+    [
+        (2926, {"wkid": 2926, "latestWkid": 2926}, True),
+        (3857, {"wkid": 102100}, True),
+        (3857, None, True),
+        (None, {"wkid": 3857}, False),
+        (None, None, False),
+        (4326, {"wkid": 3857}, False),
+        (3857, {"wkid": 3857, "latestWkid": 4326}, False),
+        (3857, {"wkid": 3857, "vcsWkid": 5703}, False),
+        (3857, {"wkid": 3857, "latestWkid": None}, False),
+        (1, {"wkid": True}, False),
+    ],
+)
+@responses.activate
+def test_service_reference_does_not_block_an_independent_description(
+    target_wkid, reference, eligible
+):
+    target = "https://honua.example"
+    path = "/api/v1/admin/services/roads/discovery"
+    client = published_metadata.GeoServicesClient(target, api_key="test")
+    responses.put(target + path, json={"data": {}})
+    try:
+        assert published_metadata.apply_service_metadata(
+            client,
+            path,
+            {
+                "etag": "v1",
+                "keywords": [],
+                "geoServicesSpatialReferenceWkid": target_wkid,
+            },
+            {"spatialReference": reference, "serviceDescription": "Roads"},
+        )
+        body = json.loads(responses.calls[0].request.body)
+        assert body["description"] == "Roads"
+        assert ("geoServicesSpatialReference" in body) == eligible
+        if eligible:
+            assert body["geoServicesSpatialReference"] == reference
+    finally:
+        client.session.close()
 
 
 @responses.activate
