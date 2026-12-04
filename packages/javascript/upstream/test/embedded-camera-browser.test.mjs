@@ -59,7 +59,7 @@ before(async () => {
     JSON.stringify({...config, unsupportedBasemap: true})), "http://127.0.0.1", bindings);
   await writeFile(join(root, "unsupported.html"), unsupported.html);
   const roundTrip = convertEmbeddedMap(source.replace(JSON.stringify(config),
-    JSON.stringify({...config, extent:roundTripExtent, unsupportedBasemap:true})), "http://127.0.0.1", bindings);
+    JSON.stringify({...config, extent:roundTripExtent, basemapLayers:[{url:tileUrl("regional")}]})), "http://127.0.0.1", bindings);
   await writeFile(join(root, "roundtrip.html"), roundTrip.html);
   const service = vectorCache;
   const vectorConfig = {...config, basemapLayers: [
@@ -96,7 +96,7 @@ function markerAtScreenPosition(element) {
     document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === element;
 }
 
-async function syntheticTileServices(page, {invalidOrigins = [], beforeMetadata, readFeatures} = {}) {
+async function syntheticTileServices(page, {invalidOrigins = [], beforeMetadata, readFeatures, path = "/tiled.html"} = {}) {
   const metadata = [], tiles = new Set();
   const colors = {regional:"red", detail:"lime", reference:"blue"};
   await page.route("https://tiles.example.test/**", async route => {
@@ -122,7 +122,7 @@ async function syntheticTileServices(page, {invalidOrigins = [], beforeMetadata,
     objectIdFieldName: "OID",
     features: [{attributes: {OID: 7, NAME: "Site"}, geometry: {x: 100, y: 40}}],
   })));
-  await page.goto(url + "/tiled.html");
+  await page.goto(url + path);
   return {metadata,tiles};
 }
 
@@ -173,11 +173,15 @@ test("map controls keep projected points aligned through a multi-level zoom roun
   const page = await browser.newPage({viewport:{width:1200,height:800}});
   try {
     const points = {"7":[30.51,30.51], "8":[30.87,30.59]};
-    await observeLeafletMap(page);
-    await page.exposeFunction("readSyntheticPage", () => ({objectIdFieldName:"OID",
-      features:Object.entries(points).map(([id,[x,y]]) => ({attributes:{OID:Number(id), NAME:"Site"}, geometry:{x,y}}))}));
-    await page.goto(url + "/roundtrip.html");
+    const pending = Promise.withResolvers();
+    await syntheticTileServices(page, {path:"/roundtrip.html", invalidOrigins:["regional"],
+      beforeMetadata:() => pending.promise, readFeatures:() => ({objectIdFieldName:"OID",
+        features:Object.entries(points).map(([id,[x,y]]) => ({attributes:{OID:Number(id), NAME:"Site"}, geometry:{x,y}}))})});
+    await page.locator("#map path[data-object-id]").first().waitFor({state:"attached"});
+    const initialHeight = await page.locator("#map").evaluate(el => el.clientHeight);
+    pending.resolve();
     await page.locator('#map[aria-busy="false"]').waitFor();
+    assert(await page.locator("#map").evaluate(el => el.clientHeight) < initialHeight);
     const views = new Map();
     assert.equal(await checkGardenMarkers(page, roundTripExtent, [points], button => button.click(),
       view => views.set(view.phase, view), {labels:[layerTitle]}), 2);

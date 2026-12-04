@@ -164,7 +164,7 @@ function sizeViewer() {
 }
 sizeViewer();
 if (config.openingViews) window.addEventListener("resize",sizeViewer);
-const map = L.map("map",{zoomSnap:config.openingViews ? 0 : 1,zoomAnimation:!config.openingViews,zoomControl:config.zoom,scrollWheelZoom:config.scroll,maxZoom:22,minZoom:0});
+const map = L.map("map",{trackResize:false,zoomSnap:config.openingViews ? 0 : 1,zoomAnimation:!config.openingViews,zoomControl:config.zoom,scrollWheelZoom:config.scroll,maxZoom:22,minZoom:0});
 document.querySelector("#map").setAttribute("aria-label",config.title);
 document.querySelector("#credit").textContent = config.credit;
 const controls = document.querySelector("#controls");
@@ -196,7 +196,14 @@ if (config.legend) {
   controls.append(legend);
 }
 goHome();
-new ResizeObserver(() => map.invalidateSize({animate:false})).observe(map.getContainer());
+new ResizeObserver(() => {
+  const container = map.getContainer(), size = map.getSize();
+  if (size.x === container.clientWidth && size.y === container.clientHeight) return;
+  const center = map.getCenter();
+  // Keep the geographic center. A pixel pan during resize accumulates rounding across zoom levels.
+  map.invalidateSize({pan:false});
+  map.setView(center,map.getZoom(),{reset:true});
+}).observe(map.getContainer());
 function popup(title,fields,attrs,descriptionField) {
   const article = document.createElement("article");
   const heading = document.createElement("h2");
