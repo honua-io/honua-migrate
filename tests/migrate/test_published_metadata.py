@@ -417,6 +417,41 @@ def test_service_item_info_readback_detects_dropped_publisher_fields(name, value
 
 
 @responses.activate
+def test_inline_card_cannot_replace_missing_public_item_resource():
+    responses.get(
+        ROOT,
+        json={
+            "serviceDescription": "Road survey",
+            "hasMetadata": False,
+            "itemInfo": CARD,
+        },
+    )
+    responses.get(
+        LAYER,
+        json={
+            "id": int(LAYER.rsplit("/", 1)[1]),
+            "name": "Roads",
+            "fields": [FIELD],
+            "hasMetadata": False,
+            "itemInfo": CARD,
+        },
+    )
+    responses.get(ROOT + "/info/iteminfo", status=404)
+    responses.get(LAYER + "/iteminfo", status=404)
+    service, layer = published_metadata.published_layer(LAYER)
+    source = {"service": {"itemInfo": CARD}, "layer": {"itemInfo": CARD}}
+    assert published_metadata.metadata_gaps(
+        source, {"service": service, "layer": layer}
+    ) == ["layer.itemInfo", "service.itemInfo"]
+
+
+def test_unexpected_license_on_published_card_is_a_gap():
+    source = {"service": {"itemInfo": {"title": "Roads"}}}
+    target = {"service": {"itemInfo": {"title": "Roads", "licenseinfo": "stale"}}}
+    assert published_metadata.metadata_gaps(source, target) == ["service.itemInfo"]
+
+
+@responses.activate
 def test_declared_utf8_with_byte_order_mark_preserves_authored_xml():
     document = '<?xml version="1.0" encoding="utf-8"?>' + XML
     responses.get(LAYER + "/iteminfo", json=CARD)
@@ -1045,6 +1080,7 @@ def test_service_view_requires_support_review_and_independent_public_readback(
         "description": "Keep this",
         "keywords": [],
         "supportsGeoServicesExtents": supports,
+        "supportsGeoServicesItemInfo": supports,
         "geoServicesSpatialReferenceWkid": 3857 if supports else None,
         "affectedPublications": [
             {
@@ -1057,7 +1093,7 @@ def test_service_view_requires_support_review_and_independent_public_readback(
         ],
     }
     responses.get(path, json={"data": discovery})
-    responses.put(path, json={"data": {}})
+    responses.put(path, json={"data": {"etag": "after-view"}})
     initial = dict(
         xmin=0,
         ymin=1,
@@ -1071,6 +1107,7 @@ def test_service_view_requires_support_review_and_independent_public_readback(
         "initialExtent": initial,
         "fullExtent": full,
         "spatialReference": reference,
+        "itemInfo": {"Summary": "Road survey", "licenseinfo": "Public domain"},
     }
 
     def read(url, *args, **kwargs):
@@ -1101,7 +1138,14 @@ def test_service_view_requires_support_review_and_independent_public_readback(
                 "geoServicesInitialExtent": initial,
                 "geoServicesFullExtent": full,
                 "geoServicesSpatialReference": reference,
-            }
+            },
+            {
+                "etag": "after-view",
+                "title": "Roads",
+                "description": "Keep this",
+                "keywords": [],
+                "geoServicesItemInfo": source_view["itemInfo"],
+            },
         ]
         if supports and reviewed
         else []
@@ -1109,8 +1153,63 @@ def test_service_view_requires_support_review_and_independent_public_readback(
     assert gaps == (
         []
         if public_readback
-        else ["service.fullExtent", "service.initialExtent", "service.spatialReference"]
+        else [
+            "service.fullExtent",
+            "service.initialExtent",
+            "service.itemInfo",
+            "service.spatialReference",
+        ]
     )
+
+
+@responses.activate
+def test_rejected_item_card_preserves_reviewed_description():
+    target = "https://honua.example"
+    path = "/api/v1/admin/services/roads/discovery"
+    client = published_metadata.GeoServicesClient(target, api_key="test")
+    card = {"title": "Roads", "tags": [None]}
+    responses.put(target + path, json={"data": {"etag": "v2"}})
+    responses.put(target + path, status=400, json={"error": "invalid card"})
+    with client.session:
+        assert published_metadata.apply_service_metadata(
+            client,
+            path,
+            {"etag": "v1", "keywords": [], "supportsGeoServicesItemInfo": True},
+            {"serviceDescription": "Roads", "itemInfo": card},
+        )
+    first, second = [json.loads(call.request.body) for call in responses.calls]
+    assert first == {
+        "etag": "v1",
+        "keywords": [],
+        "description": "Roads",
+        "title": None,
+    }
+    assert second == {**first, "etag": "v2", "geoServicesItemInfo": card}
+
+
+@responses.activate
+def test_rejected_view_does_not_replay_description_on_card_update():
+    target = "https://honua.example"
+    path = "/api/v1/admin/services/roads/discovery"
+    client = published_metadata.GeoServicesClient(target, api_key="test")
+    card = {"title": "Roads"}
+    responses.put(target + path, status=400, json={"error": "invalid view"})
+    responses.put(target + path, json={"data": {"etag": "v2"}})
+    with client.session:
+        assert published_metadata.apply_service_metadata(
+            client,
+            path,
+            {
+                "etag": "v1",
+                "description": "Original",
+                "keywords": [],
+                "supportsGeoServicesItemInfo": True,
+            },
+            {"serviceDescription": "Rejected", "itemInfo": card},
+        )
+    first, second = [json.loads(call.request.body) for call in responses.calls]
+    assert first["description"] == "Rejected"
+    assert second == {**first, "description": "Original", "geoServicesItemInfo": card}
 
 
 @pytest.mark.parametrize(

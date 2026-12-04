@@ -192,6 +192,8 @@ def authored(prefix: str, metadata_flag, headers) -> dict:
 
 def _published_service(url: str, headers=None) -> dict:
     service = read_json(url, params={"f": "json"}, headers=headers)
+    service.pop("itemInfo", None)
+    service.pop("authoredMetadata", None)
     if not any(k in service for k in SERVICE_KEYS):
         raise MigrationError(
             "Published service or layer metadata is incomplete.",
@@ -218,6 +220,8 @@ def published_layer(
         else _published_service(match[1], headers)
     )
     layer = read_json(url, params={"f": "json"}, headers=headers)
+    layer.pop("itemInfo", None)
+    layer.pop("authoredMetadata", None)
     if (
         type(layer.get("id")) is not int
         or layer["id"] != int(match[2])
@@ -441,6 +445,12 @@ def metadata_gaps(source: dict, target: dict) -> list[str]:
             value, actual = properties.get(key), target[scope].get(key)
             if scope == "service" and key == "layerMembership":
                 same = value is not None and value == actual
+            elif key == "itemInfo":
+                same = (
+                    key in target[scope]
+                    and value == actual
+                    and _preserved(value, actual)
+                )
             elif (
                 scope == "service"
                 and key == "spatialReference"
@@ -489,6 +499,7 @@ DISPLAY_PROPERTIES = ("displayField", "minScale", "maxScale", "defaultVisibility
 AUTHORABLE = (*STYLE_PROPERTIES, *DISPLAY_PROPERTIES)
 SERVICE_AUTHORABLE = (
     "serviceDescription",
+    "itemInfo",
     "initialExtent",
     "fullExtent",
     "spatialReference",
@@ -614,6 +625,9 @@ def apply_service_metadata(client, path, discovery, changes) -> bool:
         discovery.get("geoServicesSpatialReferenceWkid"), changes["spatialReference"]
     ):
         declarations["geoServicesSpatialReference"] = changes["spatialReference"]
+    write_card = discovery.get("supportsGeoServicesItemInfo") is True and isinstance(
+        changes.get("itemInfo"), dict
+    )
     write_description = isinstance(changes.get("serviceDescription"), str)
     description = (
         changes["serviceDescription"]
@@ -621,7 +635,7 @@ def apply_service_metadata(client, path, discovery, changes) -> bool:
         else discovery.get("description")
     )
     if (
-        not (declarations or write_description)
+        not (declarations or write_description or write_card)
         or (description is not None and not isinstance(description, str))
         or not isinstance(discovery.get("etag"), str)
         or not discovery["etag"]
@@ -630,20 +644,44 @@ def apply_service_metadata(client, path, discovery, changes) -> bool:
         or not (discovery.get("title") is None or isinstance(discovery["title"], str))
     ):
         return False
-    try:
-        client.request(
-            "PUT",
-            path,
-            payload={
-                "etag": discovery["etag"],
-                "title": discovery.get("title"),
-                "keywords": discovery["keywords"],
-                "description": description,
-                **declarations,
-            },
-        )
-    except MigrationError:
-        pass  # A concurrent edit or older endpoint leaves the public gap open.
+    payload = {
+        "etag": discovery["etag"],
+        "title": discovery.get("title"),
+        "keywords": discovery["keywords"],
+        "description": description,
+    }
+    if declarations or write_description:
+        try:
+            result = client.request("PUT", path, payload={**payload, **declarations})
+        except MigrationError:
+            # The original ETag also prevents a follow-up card write after a conflict
+            # or a lost success response. Do not replay the rejected description.
+            payload["description"] = discovery.get("description")
+            if payload["description"] is not None and not isinstance(
+                payload["description"], str
+            ):
+                return True
+        else:
+            if not write_card:
+                return True
+            # Use the ETag of our own write. A fresh GET could adopt an unrelated edit.
+            saved = result.get("data")
+            if (
+                not isinstance(saved, dict)
+                or not isinstance(saved.get("etag"), str)
+                or not saved["etag"]
+            ):
+                return True
+            payload["etag"] = saved["etag"]
+    if write_card:
+        try:
+            client.request(
+                "PUT",
+                path,
+                payload={**payload, "geoServicesItemInfo": changes["itemInfo"]},
+            )
+        except MigrationError:
+            pass  # A rejected publisher card leaves independent updates intact.
     return True
 
 
