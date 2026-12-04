@@ -628,37 +628,30 @@ def create_plan(
         if match:
             service, layer = match.groups()
             entry = catalog_layers.get(url)
-            geometry = (entry or {}).get("geometryType")
-            srid = published_srid(entry) if entry else None
-            if srid is None:
-                try:
-                    metadata = client.get_json(url)
-                except PortalError:
-                    if entry is None:
-                        holds.add(f"Unable to verify the source layer at {url}.")
-                        continue
-                else:
-                    service_documents[url] = plan_digest(
-                        {
-                            k: metadata[k]
-                            for k in (
-                                *LAYER_KEYS,
-                                "id",
-                                "capabilities",
-                                "maxRecordCount",
-                                "advancedQueryCapabilities",
-                            )
-                            if k in metadata
-                        }
+            try:
+                metadata = client.get_json(url)
+            except PortalError:
+                holds.add(f"Unable to verify the source layer at {url}.")
+                continue
+            service_documents[url] = plan_digest(
+                {
+                    k: metadata[k]
+                    for k in (
+                        *LAYER_KEYS,
+                        "id",
+                        "capabilities",
+                        "maxRecordCount",
+                        "advancedQueryCapabilities",
                     )
-                    if entry is None and (
-                        metadata.get("type") != "Feature Layer"
-                        or not metadata.get("geometryType")
-                    ):
-                        holds.add(f"Inspect non-feature or group layer {url}.")
-                        continue
-                    geometry = metadata.get("geometryType") or geometry
-                    srid = published_srid(metadata)
+                    if k in metadata
+                }
+            )
+            geometry = metadata.get("geometryType") or (entry or {}).get("geometryType")
+            layer_type = metadata.get("type", "Feature Layer" if entry else None)
+            if layer_type != "Feature Layer" or not geometry:
+                holds.add(f"Inspect non-feature or group layer {url}.")
+                continue
+            srid = published_srid(metadata) or published_srid(entry or {})
             if srid is None:
                 holds.add(
                     f"Review the coordinate system at {url}. "

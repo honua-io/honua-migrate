@@ -149,7 +149,15 @@ def test_reviewed_plan_binds_read_schema_and_item_terms(tmp_path, monkeypatch):
     layer = root + "/3"
     item = {"type": "Feature Service", "url": root, "licenseInfo": "Sample terms"}
     field = {"name": "Count", "type": "esriFieldTypeInteger"}
-    catalog = {"layers": [{"id": 3, "geometryType": "esriGeometryPoint"}]}
+    catalog = {
+        "layers": [
+            {
+                "id": 3,
+                "geometryType": "esriGeometryPoint",
+                "spatialReference": {"wkid": 4326},
+            }
+        ]
+    }
     leaf = {
         "type": "Feature Layer",
         "geometryType": "esriGeometryPoint",

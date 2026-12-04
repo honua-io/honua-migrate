@@ -63,6 +63,28 @@ def test_portal_graph_and_catalog(tmp_path, monkeypatch):
     assert imported["request"]["targetSrid"] == 2926
 
 
+def test_unreadable_catalog_layer_is_held_without_scheduling_import(monkeypatch):
+    leaf = ROOT + "/4"
+    seen = []
+
+    def get_json(self, url):
+        seen.append(url)
+        if url == ROOT:
+            return {"layers": [{
+                "id": 4,
+                "geometryType": "esriGeometryPoint",
+                "spatialReference": {"wkid": 4326},
+            }]}
+        assert url == leaf
+        raise app_plan.PortalError("Layer unavailable")
+
+    monkeypatch.setattr(app_plan.PortalClient, "get_json", get_json)
+    plan = app_plan.create_plan(ROOT, TARGET, "honua", None, None)
+    inventory, = plan["actions"]
+    assert seen == [ROOT, leaf]
+    assert any(leaf in hold and "verify" in hold for hold in inventory["holds"])
+
+
 def test_map_viewer_layer_links_resolve_on_original_portal(tmp_path, monkeypatch):
     first, second, webmap, alternate = (letter * 32 for letter in "abcd")
     origin = "https://city.example/portal"
