@@ -10,6 +10,7 @@ import responses
 
 from honua_migrate import app_snapshot, published_metadata
 from honua_migrate.cli import main
+from honua_migrate.contracts import MigrationError
 
 ROOT = "https://publisher.example/rest/services/Roads/MapServer"
 LAYER = ROOT + "/7"
@@ -60,6 +61,93 @@ def features(properties):
     }
 
 
+@pytest.mark.parametrize("empty_first", [False, True])
+@pytest.mark.parametrize("flag_location", ["collection", "properties"])
+@responses.activate
+def test_snapshot_recovers_only_outstanding_ids_after_a_short_page(
+    flag_location, empty_first
+):
+    ids = [2, 7, 13, 21, 35, 58, 90]
+    requests = []
+
+    def query(request):
+        params = parse_qs(urlsplit(request.url).query)
+        if "returnIdsOnly" in params:
+            result = {"objectIds": ids}
+        elif "returnCountOnly" in params:
+            result = {"count": len(ids)}
+        else:
+            page = [int(key) for key in params["objectIds"][0].split(",")]
+            requests.append(page)
+            returned = page[1::2] if len(page) > 2 else page
+            if empty_first and len(requests) == 1:
+                returned = []
+            result = {
+                "type": "FeatureCollection",
+                "features": [features({"id": key})["features"][0] for key in returned],
+            }
+            flags = (
+                result
+                if flag_location == "collection"
+                else result.setdefault("properties", {})
+            )
+            flags["exceededTransferLimit"] = len(returned) < len(page)
+        return 200, {}, json.dumps(result)
+
+    responses.add_callback(responses.GET, LAYER + "/query", callback=query)
+    layer = {
+        "fields": [FIELD],
+        "geometryType": "esriGeometryPoint",
+        "maxRecordCount": 4,
+    }
+    rows, transport = app_snapshot.collect(LAYER, layer, None)
+    assert transport == "service"
+    assert sorted(row["properties"]["id"] for row in rows) == ids
+    expected = [[2, 7], [13, 21]] if empty_first else [[2, 13]]
+    assert requests == [[2, 7, 13, 21], *expected, [35, 58], [90]]
+
+
+@pytest.mark.parametrize(
+    "flags,returned",
+    [
+        ({}, [2]),
+        ({"properties": {"exceededTransferLimit": False}}, [2]),
+        ({"properties": {"exceededTransferLimit": "false"}}, [2, 7]),
+        (
+            {
+                "exceededTransferLimit": False,
+                "properties": {"exceededTransferLimit": True},
+            },
+            [2, 7],
+        ),
+        ({"exceededTransferLimit": True}, [2, 2]),
+        ({"exceededTransferLimit": True}, [35]),
+        ({"exceededTransferLimit": True}, []),
+    ],
+)
+@responses.activate
+def test_unprovable_service_pages_cannot_produce_a_snapshot(flags, returned):
+    def query(request):
+        params = parse_qs(urlsplit(request.url).query)
+        if "returnIdsOnly" in params:
+            result = {"objectIds": [2, 7]}
+        elif "returnCountOnly" in params:
+            result = {"count": 2}
+        else:
+            result = {
+                "type": "FeatureCollection",
+                "features": [features({"id": key})["features"][0] for key in returned],
+                **flags,
+            }
+        return 200, {}, json.dumps(result)
+
+    responses.add_callback(responses.GET, LAYER + "/query", callback=query)
+    layer = {"fields": [FIELD], "geometryType": "esriGeometryPoint"}
+    with pytest.raises(MigrationError):
+        app_snapshot.collect(LAYER, layer, None)
+    assert len(responses.calls) <= 4
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -68,6 +156,7 @@ def features(properties):
         "bad-schema",
         "stale",
         "wrong-geometry",
+        "partial-export",
         "invalid-date",
         "missing-file",
     ],
@@ -82,6 +171,8 @@ def test_file_and_service_paths_keep_the_same_published_metadata(
         exported["features"][0]["geometry"]["coordinates"] = [5, 6]
     if case == "bad-schema":
         exported["features"][0]["properties"]["extra"] = 9
+    if case == "partial-export":
+        exported["properties"] = {"exceededTransferLimit": True}
     responses.get(
         FILE,
         json=exported,
@@ -145,7 +236,9 @@ def test_file_and_service_paths_keep_the_same_published_metadata(
     assert all("X-API-Key" not in call.request.headers for call in responses.calls)
 
 
-@pytest.mark.parametrize("truncated,count", [(True, 1), (False, 2), (False, True)])
+@pytest.mark.parametrize(
+    "truncated,count", [(True, 1), (False, 2), (False, True), (0, 1)]
+)
 @responses.activate
 def test_partial_or_unconfirmed_id_inventory_leaves_no_snapshot(
     tmp_path, truncated, count
@@ -246,7 +339,16 @@ def test_gdal_snapshot_preserves_published_identity_and_fields(
         elif "returnCountOnly" in params:
             result = {"count": len(rows)}
         else:
-            result = {"type": "FeatureCollection", "features": rows}
+            requested = params["objectIds"][0]
+            if requested == ",".join(map(str, ids)):
+                result = {
+                    "type": "FeatureCollection",
+                    "properties": {"exceededTransferLimit": True},
+                    "features": rows[1:],
+                }
+            else:
+                assert requested == str(ids[0])
+                result = {"type": "FeatureCollection", "features": rows[:1]}
         return 200, {}, json.dumps(result)
 
     responses.add_callback(responses.GET, LAYER + "/query", callback=query)
@@ -278,9 +380,9 @@ def test_gdal_snapshot_preserves_published_identity_and_fields(
     else:
         assert len(props) == len(ids)
         if multipart:
-            assert [feature["geometry"] for feature in layer["features"]] == [
-                row["geometry"] for row in rows
-            ]
+            assert {
+                row["properties"]["id"]: row["geometry"] for row in layer["features"]
+            } == {row["properties"]["id"]: row["geometry"] for row in rows}
         assert {f["name"]: f["type"] for f in layer["fields"]} == {
             "id": "Integer64",
             "label": "String",

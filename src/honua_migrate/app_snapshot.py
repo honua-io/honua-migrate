@@ -1,5 +1,6 @@
 """Build a read-only vector distribution with the publisher's service metadata."""
 
+from collections import deque
 import json
 import math
 import os
@@ -118,14 +119,26 @@ def valid_attribute(value, column):
     return type(value) in (int, float, str, bool)
 
 
-def feature_rows(document, expected, oid, fields, shapes):
+def transfer_limited(document):
+    flags = [
+        scope["exceededTransferLimit"]
+        for scope in (document, document.get("properties"))
+        if isinstance(scope, dict) and "exceededTransferLimit" in scope
+    ]
+    if any(type(flag) is not bool or flag != flags[0] for flag in flags):
+        raise invalid("Invalid or conflicting GeoJSON transfer-limit flags.")
+    return any(flags)
+
+
+def feature_rows(document, expected, oid, fields, shapes, *, service_page=False):
     rows = document.get("features")
+    limited = transfer_limited(document)
     if (
         document.get("type") != "FeatureCollection"
         or not wgs84(document)
-        or document.get("exceededTransferLimit")
         or not isinstance(rows, list)
-        or len(rows) != len(expected)
+        or (limited and not service_page)
+        or (not limited and len(rows) != len(expected))
     ):
         raise invalid(
             "GeoJSON does not cover the requested layer and coordinate system."
@@ -182,7 +195,7 @@ def collect(url, layer, download):
         not isinstance(oid, str)
         or oid not in fields
         or inventory.get("objectIdFieldName", oid) != oid
-        or inventory.get("exceededTransferLimit")
+        or inventory.get("exceededTransferLimit", False) is not False
         or not isinstance(ids, list)
         or not 0 < len(ids) <= MAX_FEATURES
         or any(type(i) is not int for i in ids)
@@ -210,8 +223,9 @@ def collect(url, layer, download):
     remaining = MAX_BYTES
     batch = layer.get("maxRecordCount")
     size = min(100, batch) if type(batch) is int and batch > 0 else 100
-    for offset in range(0, len(ids), size):
-        page = ids[offset : offset + size]
+    pending = deque(ids)
+    while pending:
+        page = [pending.popleft() for _ in range(min(size, len(pending)))]
         doc = read_json(
             query,
             limit=remaining,
@@ -223,7 +237,15 @@ def collect(url, layer, download):
                 "outSR": "4326",
             },
         )
-        features = feature_rows(doc, set(page), oid, fields, shapes)
+        features = feature_rows(doc, set(page), oid, fields, shapes, service_page=True)
+        if len(features) < len(page):
+            if len(page) == 1:
+                raise invalid(
+                    "The published service could not return a requested feature."
+                )
+            returned = {feature["properties"][oid] for feature in features}
+            pending.extendleft(key for key in reversed(page) if key not in returned)
+            size = len(features) or len(page) // 2
         remaining -= len(json.dumps(features, ensure_ascii=False).encode())
         if remaining < 0:
             raise invalid("Snapshot exceeds the supported size.")
