@@ -10,6 +10,7 @@ from .contracts import MigrationError
 from .published_metadata import read_json
 from .services.geoservices_rest import _safe_url
 from .viewer_popup import popup_content
+from .viewer_symbols import point_renderer, rgba
 
 _OPTIONS = set(
     "webmap extent home zoom previewImage scale search searchextent legend disable_scroll theme".split()
@@ -32,14 +33,6 @@ def embed_item(url):
     ):
         return f"https://{parts.netloc}/sharing/rest/content/items/{ids[0].lower()}"
     return None
-
-
-def rgba(value):
-    return (
-        isinstance(value, list)
-        and len(value) == 4
-        and all(type(channel) is int and 0 <= channel <= 255 for channel in value)
-    )
 
 
 def point_label(layer, drawing, fields):
@@ -96,7 +89,7 @@ def point_label(layer, drawing, fields):
                       "minScale": scales[0], "maxScale": scales[1]}}
 
 
-def overlay(layer, field_schema=None):
+def overlay(layer, field_schema=None, holds=None):
     if not isinstance(layer, dict) or layer.get("layerType") != "ArcGISFeatureLayer":
         raise ValueError
     source = layer["url"].rstrip("/")
@@ -104,29 +97,9 @@ def overlay(layer, field_schema=None):
         raise ValueError
     definition = layer.get("layerDefinition", {})
     drawing = definition["drawingInfo"]
-    renderer = drawing["renderer"]
-    symbol = renderer["symbol"]
-    outline = symbol["outline"]
-    if (
-        renderer["type"] != "simple"
-        or symbol.get("type") != "esriSMS"
-        or symbol.get("style") != "esriSMSCircle"
-        or outline.get("type") != "esriSLS"
-        or outline.get("style") != "esriSLSSolid"
-        or any(symbol.get(k) for k in ("xoffset", "yoffset"))
-        or renderer.get("visualVariables")
-        or any(
-            layer.get(k)
-            for k in ("featureEffect", "featureReduction", "minScale", "maxScale")
-        )
-        or layer.get("opacity", 1) != 1
-        or type(layer.get("visibility", True)) is not bool
-        or not all(rgba(c) for c in (symbol["color"], outline["color"]))
-        or not all(
-            type(v) in (int, float) and math.isfinite(v) and v >= 0
-            for v in (symbol["size"], outline["width"])
-        )
-    ):
+    style = point_renderer(drawing["renderer"], field_schema, holds)
+    if (any(layer.get(k) for k in ("featureEffect", "featureReduction", "minScale", "maxScale"))
+            or layer.get("opacity", 1) != 1 or type(layer.get("visibility", True)) is not bool):
         raise ValueError
     popup = layer["popupInfo"]
     if (
@@ -146,10 +119,7 @@ def overlay(layer, field_schema=None):
         "popup": popup["title"],
         **popup_content(popup, field_schema or {}),
         **point_label(layer, drawing, field_schema),
-        "size": symbol["size"],
-        "fill": symbol["color"],
-        "stroke": outline["color"],
-        "width": outline["width"],
+        **style,
     }
 
 
@@ -377,38 +347,8 @@ def materialize_layer_viewer(url, source, item, data, leaf, root):
         }:
             return None
         drawing = definition.get("drawingInfo", leaf.get("drawingInfo"))
-        renderer = drawing["renderer"]
-        if (
-            drawing.get("transparency")
-            or leaf.get("timeInfo")
-            or renderer["type"] != "simple"
-            or renderer.get("visualVariables")
-            or renderer.get("rotationExpression")
-        ):
+        if drawing.get("transparency") or leaf.get("timeInfo"):
             return None
-        if renderer["symbol"]["type"] == "esriPMS":
-            # The source may only license the data. Never embed publisher artwork.
-            drawing = {
-                **drawing,
-                "renderer": {
-                    "type": "simple",
-                    "symbol": {
-                        "type": "esriSMS",
-                        "style": "esriSMSCircle",
-                        "size": 9,
-                        "color": [42, 106, 148, 255],
-                        "outline": {
-                            "type": "esriSLS",
-                            "style": "esriSLSSolid",
-                            "width": 1,
-                            "color": [16, 46, 66, 255],
-                        },
-                    },
-                }
-            }
-            holds.add(
-                "Review the point symbol. The viewer uses a circle in place of publisher artwork."
-            )
         fields = {field["name"]: field for field in leaf["fields"]}
         popup = dict(layer["popupInfo"])
         if popup.get("showAttachments") and leaf.get("hasAttachments") is not False:
@@ -453,6 +393,7 @@ def materialize_layer_viewer(url, source, item, data, leaf, root):
                 },
             },
             fields,
+            holds,
         )
         # Raw gRPC values do not express subtype domains or the viewer's date formatting.
         referenced = {k for k, _ in spec["fields"]} | set(re.findall(r"\{([^{}]+)\}", popup["title"]))

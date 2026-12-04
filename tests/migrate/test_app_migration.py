@@ -1025,6 +1025,41 @@ def test_saved_map_viewer_uses_authored_view_and_a_single_profiled_layer(monkeyp
         assert spec["fields"] == [["name", "Site name"]] and spec["visible"]
     assert not checkout.exists()
 
+    simple = leaf["drawingInfo"]["renderer"]
+    picture = {"type": "esriPMS", "width": 15, "imageData": "synthetic-picture-must-stay-in-source"}
+    classes = [{"label": "Active", "values": [["open"], ["staffed"]], "symbol": picture},
+               {"label": "Closed", "values": [["closed"]], "symbol": simple["symbol"]}]
+    categorized = {"type": "uniqueValue", "field1": "name", "uniqueValueInfos": [{"obsolete": True}],
+                   "uniqueValueGroups": [{"heading": "Access", "classes": classes}]}
+    leaf["drawingInfo"]["renderer"] = categorized
+    with app_source.resolved_app(url, None) as (app, source):
+        plan = app_plan.create_plan(app, TARGET, "honua-native", source, None)
+        html = (app_plan.local_checkout(app, source) / "index.html").read_text()
+        spec, = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])["layers"]
+        cats = spec["categories"]
+        assert cats["field"] == "name" and "default" not in cats
+        group, = cats["groups"]
+        assert group["heading"] == "Access"
+        active, closed = group["classes"]
+        assert (active["values"], active["style"]["size"]) == (["open", "staffed"], 15)
+        assert closed["style"]["fill"] == simple["symbol"]["color"]
+        assert "publisher artwork" in json.dumps(plan)
+        assert picture["imageData"] not in html and picture["imageData"] not in json.dumps(plan)
+    categorized["uniqueValueGroups"][0]["classes"][1]["values"] = [["staffed"]]
+    with app_source.resolved_app(url, None) as (app, source):
+        app_plan.create_plan(app, TARGET, "honua-native", source, None)
+        assert app_plan.local_checkout(app, source) is None
+    del categorized["uniqueValueGroups"]
+    categorized.update(uniqueValueInfos=[{"value": "closed", "symbol": simple["symbol"]}],
+                       defaultLabel="Remaining", defaultSymbol=simple["symbol"])
+    with app_source.resolved_app(url, None) as (app, source):
+        app_plan.create_plan(app, TARGET, "honua-native", source, None)
+        html = (app_plan.local_checkout(app, source) / "index.html").read_text()
+        spec, = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])["layers"]
+        assert spec["categories"]["groups"][0]["classes"][0]["values"] == ["closed"]
+        assert spec["categories"]["default"]["label"] == "Remaining"
+    leaf["drawingInfo"]["renderer"] = simple
+
     layer["showLabels"] = True
     label = {
         "labelExpressionInfo": {"expression": '$feature["name"]'}, "labelExpression": "[old_name]",

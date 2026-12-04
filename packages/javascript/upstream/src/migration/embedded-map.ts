@@ -123,6 +123,9 @@ html,body{height:100%;margin:0}body{display:grid;grid-template-rows:auto minmax(
 #controls button,#controls label{padding:.5rem}#controls label{display:block}
 #controls .leaflet-control-zoom{display:flex;float:none;margin:0 auto 0 0}
 #layers{flex-basis:100%;max-height:30vh;overflow:auto}
+#layers ul{margin:.25em 0 .5em;padding-inline-start:1.25em;list-style:none}
+#layers li{display:flex;align-items:center;gap:.5em}
+.point-swatch{display:inline-block;box-sizing:border-box;border-radius:50%;flex:none}
 #map{grid-row:2;min-height:0;min-width:0}footer{grid-row:3;display:flex;justify-content:space-between;flex-wrap:wrap;font-size:.8rem}
 footer .leaflet-control-attribution{margin-left:auto}#status{grid-row:4}
 body.observed{grid-template-rows:var(--viewer-chrome) minmax(0,1fr) auto}
@@ -277,9 +280,37 @@ function popup(title,spec,attrs) {
   } else article.append(popupTable(spec.fields,attrs));
   return article;
 }
+function rgba([r,g,b,a]) { return "rgba("+[r,g,b,a/255].join(",")+")"; }
+function addCategoryLegend(categories) {
+  function addHeading(text) {
+    if (!text) return;
+    const heading = document.createElement("div");
+    heading.textContent = text;
+    legend.append(heading);
+  }
+  function addClasses(entries) {
+    const list = document.createElement("ul");
+    for (const {label,style} of entries) {
+      const item = document.createElement("li");
+      const swatch = document.createElement("span");
+      swatch.className = "point-swatch";
+      swatch.setAttribute("aria-hidden","true");
+      Object.assign(swatch.style,{width:style.size+"pt",height:style.size+"pt",
+        backgroundColor:rgba(style.fill),border:style.width+"pt solid "+rgba(style.stroke)});
+      item.append(swatch,document.createTextNode(label));
+      list.append(item);
+    }
+    legend.append(list);
+  }
+  addHeading(categories.title);
+  for (const group of categories.groups) {
+    addHeading(group.heading);
+    addClasses(group.classes);
+  }
+  if (categories.default) addClasses([categories.default]);
+}
 function addPointLabel(group,position,spec,radius,text) {
   if (typeof text !== "string" || !text.length) return;
-  const rgba = ([r,g,b,a]) => "rgba("+[r,g,b,a/255].join(",")+")";
   const span = document.createElement("span");
   span.textContent = text;
   Object.assign(span.style,{
@@ -293,6 +324,13 @@ function addPointLabel(group,position,spec,radius,text) {
 async function addOverlay(spec) {
   const group = L.layerGroup();
   const labels = spec.label && L.layerGroup();
+  const categories = spec.categories;
+  const styles = new Map();
+  for (const group of categories?.groups ?? []) {
+    for (const entry of group.classes) {
+      for (const value of entry.values) styles.set(value,entry.style);
+    }
+  }
   let enabled = spec.visible;
   let layerZoom;
   if (spec.extent) {
@@ -327,6 +365,7 @@ async function addOverlay(spec) {
     input.onchange = () => { enabled = input.checked; refreshVisibility(); };
     label.append(input,document.createTextNode(spec.title));
     legend.append(label);
+    if (categories) addCategoryLegend(categories);
   }
   const layer = client.featureLayer(spec.service,spec.layer);
   const seen = new Set();
@@ -338,12 +377,13 @@ async function addOverlay(spec) {
       const id = attrs[(page.objectIdFieldName || "OBJECTID").toLowerCase()];
       if (id == null || seen.has(id)) throw Error("Incomplete feature pagination");
       seen.add(id);
-      if (!record.geometry) continue;
+      const style = categories ? styles.get(attrs[categories.field.toLowerCase()]) ?? categories.default?.style : spec;
+      if (!record.geometry || !style) continue;
       const {x,y} = record.geometry;
       if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error("Expected point geometry");
       const name = spec.popup.replace(/\\{([^{}]+)\\}/g,(_match,key) => attrs[key.toLowerCase()] ?? "");
-      const marker = L.circleMarker([y,x],{radius:spec.size*2/3,fillColor:"rgb("+spec.fill.slice(0,3)+")",fillOpacity:spec.fill[3]/255,
-        color:"rgb("+spec.stroke.slice(0,3)+")",opacity:spec.stroke[3]/255,weight:spec.width*4/3});
+      const marker = L.circleMarker([y,x],{radius:style.size*2/3,fillColor:"rgb("+style.fill.slice(0,3)+")",fillOpacity:style.fill[3]/255,
+        color:"rgb("+style.stroke.slice(0,3)+")",opacity:style.stroke[3]/255,weight:style.width*4/3});
       marker.on("add",() => {
         marker.getElement().setAttribute("aria-label",name);
         marker.getElement().dataset.overlay = spec.title;

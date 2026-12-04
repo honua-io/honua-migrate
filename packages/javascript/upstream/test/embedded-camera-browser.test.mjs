@@ -65,6 +65,17 @@ before(async () => {
   const labelConfig = {...config,openingScale:200000,layers:[{...layer,label}]};
   const labeled = convertEmbeddedMap(source.replace(JSON.stringify(config),JSON.stringify(labelConfig)), "http://127.0.0.1", bindings);
   await writeFile(join(root,"labels.html"),labeled.html);
+  const point = fill => ({size:12,fill,stroke:[0,0,0,255],width:1});
+  const categories = {field:"Kind", title:"Use", groups:[{heading:"Sites",classes:[
+    {label:"Active",values:["open","staffed"],style:point([0,80,200,255])},
+    {label:"Closed",values:["closed"],style:point([205,60,20,255])},
+  ]}]};
+  for (const other of [false,true]) {
+    const render = other ? {...categories,default:{label:"Remaining",style:point([35,115,45,255])}} : categories;
+    const cfg = {...config,layers:[{...layer,categories:render}]};
+    const converted = convertEmbeddedMap(source.replace(JSON.stringify(config),JSON.stringify(cfg)), "http://127.0.0.1",bindings);
+    await writeFile(join(root,other ? "category-default.html" : "categories.html"),converted.html);
+  }
   const tileUrl = name => "https://tiles.example.test/" + name + "/MapServer";
   const tiledConfig = {...config, basemapLayers: [
     {url: tileUrl("regional"), maxScale: 4700000},
@@ -93,12 +104,12 @@ before(async () => {
   await symlink(fileURLToPath(new URL("../../node_modules",import.meta.url)),join(root,"node_modules"),"dir");
   // Exercise the generated viewer and real Leaflet with one controlled service response.
   const sdk = join(root, "test-sdk.mjs");
-  await writeFile(sdk, "export class HonuaClient {featureLayer() {return {queryFeatures: () => window.readSyntheticPage()};}}");
+  await writeFile(sdk, "export class HonuaClient {featureLayer() {return {queryFeatures: options => window.readSyntheticPage(options)};}}");
   const leaflet = dirname(fileURLToPath(import.meta.resolve("leaflet/package.json")));
   await build({
     root, configFile: false, logLevel: "error",
     resolve: { alias: {leaflet, "@honua/sdk/grpc-web": sdk} },
-    build: {target: "esnext", rollupOptions: {input: ["index.html", "tiled.html", "unsupported.html", "roundtrip.html", "vector.html", "popup.html", "scale.html", "labels.html"].map(name => join(root, name))}},
+    build: {target: "esnext", rollupOptions: {input: ["index.html", "tiled.html", "unsupported.html", "roundtrip.html", "vector.html", "popup.html", "scale.html", "labels.html", "categories.html", "category-default.html"].map(name => join(root, name))}},
   });
   server = await preview({root, configFile: false, logLevel: "error", preview: {host: "127.0.0.1", port: 0}});
   url = "http://127.0.0.1:" + server.httpServer.address().port;
@@ -542,6 +553,41 @@ test("publisher inspection waits for the visible feature layer while background 
 });
 
 for (const [profile, options] of [["desktop", {viewport: {width: 1200, height: 800}}], ["touch", devices["Pixel 7"]]]) {
+  for (const other of [false,true]) {
+    test("categories preserve painted records across pages, legend and default=" + other + " on " + profile, async () => {
+      const page = await browser.newPage(options);
+      try {
+        const kinds = ["open","staffed","closed","unknown",null];
+        const records = kinds.map((kind,index) => ({
+          attributes:{OID:index + 1,NAME:"Station " + (index+1),KIND:kind},geometry:{x:30.2+0.15*index,y:30.5},
+        }));
+        const offsets = [];
+        await syntheticTileServices(page,{path:other ? "/category-default.html" : "/categories.html",readFeatures:({resultOffset,resultRecordCount}) => {
+          offsets.push(resultOffset);
+          const end = resultOffset + Math.min(2,resultRecordCount);
+          return {objectIdFieldName:"OID",features:records.slice(resultOffset,end),exceededTransferLimit:end < records.length};
+        }});
+        await page.locator('#map[aria-busy="false"]').waitFor();
+        assert.equal(await page.getByRole("alert").innerText(),"");
+        assert.deepEqual(offsets,[0,2,4]);
+        const markers = page.locator("path[data-object-id]");
+        const expected = other ? ["1","2","3","4","5"] : ["1","2","3"];
+        assert.deepEqual(await markers.evaluateAll(paths => paths.map(path => path.dataset.objectId)),expected);
+        const fills = ["rgb(0, 80, 200)","rgb(0, 80, 200)","rgb(205, 60, 20)","rgb(35, 115, 45)","rgb(35, 115, 45)"];
+        for (const [i,id] of expected.entries()) {
+          const marker = page.locator('path[data-object-id="'+id+'"]');
+          assert.equal(await marker.evaluate(el => getComputedStyle(el).fill),fills[i]);
+          await checkPaintedMarker(page,marker);
+        }
+        await page.getByRole("button",{name:"Layers",exact:true}).click();
+        assert.deepEqual(await page.locator("#layers li").allTextContents(),other ? ["Active","Closed","Remaining"] : ["Active","Closed"]);
+        assert(await page.locator("#layers").getByText("Sites",{exact:true}).isVisible());
+        assert.equal(await page.locator("#layers .point-swatch").nth(1).evaluate(el => getComputedStyle(el).backgroundColor),fills[2]);
+        await page.getByRole("checkbox",{name:layerTitle}).uncheck();
+        assert.equal(await markers.count(),0);
+      } finally { await page.close(); }
+    });
+  }
   test("raster basemap switches painted layers and credits on " + profile, async () => {
     const page = await browser.newPage(options);
     try {
