@@ -64,21 +64,28 @@ def test_portal_graph_and_catalog(tmp_path, monkeypatch):
 
 
 def test_map_viewer_layer_links_resolve_on_original_portal(tmp_path, monkeypatch):
-    first, second, webmap = "a" * 32, "b" * 32, "c" * 32
+    first, second, webmap, alternate = (letter * 32 for letter in "abcd")
     origin = "https://city.example/portal"
     viewer = f"{origin}/apps/mapviewer/index.html"
     url = f"{viewer}?layers={first},{second}&layers={first}&webmap={webmap}"
+    map_layer = ROOT.replace("FeatureServer", "MapServer") + "/6"
     docs = {
         f"content/items/{webmap}": {"type": "Web Map"},
-        f"content/items/{webmap}/data": {},
+        f"content/items/{webmap}/data": {"itemId": alternate},
+        f"content/items/{alternate}": {"type": "Web Map"},
+        f"content/items/{alternate}/data": {"itemId": webmap},
         f"content/items/{first}": {"type": "Feature Service", "url": ROOT + "/4"},
-        f"content/items/{second}": {"type": "Feature Service", "url": ROOT + "/6"},
+        f"content/items/{first}/data": {
+            "layers": [{"id": 4, "popupInfo": {"title": "Synthetic popup"}}]
+        },
+        f"content/items/{second}": {"type": "Map Service", "url": map_layer},
+        f"content/items/{second}/data": {},
         ROOT + "/4": {
             "type": "Feature Layer",
             "geometryType": "esriGeometryPoint",
             "spatialReference": {"wkid": 4326},
         },
-        ROOT + "/6": {
+        map_layer: {
             "type": "Feature Layer",
             "geometryType": "esriGeometryPoint",
             "spatialReference": {"wkid": 3857},
@@ -86,7 +93,7 @@ def test_map_viewer_layer_links_resolve_on_original_portal(tmp_path, monkeypatch
     }
     seen = []
 
-    def get_json(self, path):
+    def get_json(self, path, **kwargs):
         assert self.portal_url.rstrip("/") == origin
         seen.append(path)
         return docs[path]
@@ -96,12 +103,41 @@ def test_map_viewer_layer_links_resolve_on_original_portal(tmp_path, monkeypatch
         main(["app", url, "--target", TARGET, "--output", str(tmp_path / "review")])
         == 0
     )
-    inventory, *imports = json.loads((tmp_path / "review" / "plan.json").read_text())[
-        "actions"
-    ]
-    assert inventory["items"] == [first, second, webmap]
+    review = tmp_path / "review" / "plan.json"
+    inventory, *imports = json.loads(review.read_text())["actions"]
+    assert inventory["items"] == [first, second, webmap, alternate]
+    assert inventory["mapViewerRootItem"] == webmap
     assert sorted(seen) == sorted(docs)
-    assert [action["source"] for action in imports] == [ROOT + "/4", ROOT + "/6"]
+    assert [action["source"] for action in imports] == [ROOT + "/4", map_layer]
+    assert "Synthetic popup" not in review.read_text()
+    run = tmp_path / "recheck"
+
+    def recheck(candidate_url):
+        return main(
+            [
+                "app", candidate_url, "--target", TARGET,
+                "--output", str(run), "--reviewed-plan", str(review),
+            ]
+        )
+
+    reordered = f"{viewer}?layers={second},{first}&layers={first}&webmap={webmap}"
+    assert recheck(reordered) == EXIT_VALIDATION_ERROR
+    assert not run.exists()
+    assert recheck(url.replace(webmap, alternate)) == EXIT_VALIDATION_ERROR
+    assert not run.exists()
+    popup = docs[f"content/items/{first}/data"]["layers"][0]["popupInfo"]
+    popup["title"] = "Changed popup"
+    assert recheck(url) == EXIT_VALIDATION_ERROR
+    assert not run.exists()
+    popup["title"] = "Synthetic popup"
+    map_settings = docs[f"content/items/{second}/data"]
+    map_settings["layers"] = [
+        {"id": 6, "layerDefinition": {"definitionExpression": "N > 0"}}
+    ]
+    assert recheck(url) == EXIT_VALIDATION_ERROR
+    assert not run.exists()
+    map_settings.clear()
+    assert recheck(url) == 0
 
 
 @pytest.mark.parametrize(

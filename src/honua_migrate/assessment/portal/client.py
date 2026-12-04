@@ -146,7 +146,13 @@ class PortalClient:
     def auth_mode(self) -> str:
         return self.credential.auth_mode
 
-    def get_json(self, path_or_url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def get_json(
+        self,
+        path_or_url: str,
+        params: dict[str, Any] | None = None,
+        *,
+        allow_empty: bool = False,
+    ) -> dict[str, Any]:
         """GET a Portal resource and return its JSON body."""
 
         url = self._absolute_url(path_or_url)
@@ -180,6 +186,8 @@ class PortalClient:
                 context={"url": redact_url(url)},
             )
 
+        if allow_empty and response.status_code in (200, 204) and not response.content:
+            return {}
         payload = self._parse_json(response, safe_request_url)
         if response.status_code >= 400:
             raise self._status_error(response.status_code, safe_request_url, payload)

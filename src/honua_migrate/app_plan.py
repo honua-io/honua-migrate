@@ -203,11 +203,11 @@ def hub_item_id(app: str) -> str | None:
     return item[1].lower() if item else None
 
 
-def _portal_input(app: str, portal: str | None) -> tuple[str, list[str]]:
+def _portal_input(app: str, portal: str | None) -> tuple[str, list[str], list[str]]:
     if item := hub_item_id(app):
-        return portal or "https://www.arcgis.com", [item]
+        return portal or "https://www.arcgis.com", [item], []
     if ITEM.fullmatch(app):
-        return portal or "https://www.arcgis.com", [app.lower()]
+        return portal or "https://www.arcgis.com", [app.lower()], []
     parts = urlsplit(app)
     query = parse_qs(parts.query)
     ids = [
@@ -239,7 +239,7 @@ def _portal_input(app: str, portal: str | None) -> tuple[str, list[str]]:
     origin = _safe_url(
         urlunsplit((parts.scheme, parts.netloc, prefix, "", "")), protect_transport=True
     )
-    return portal or origin, [item.lower() for item in ids] + layers
+    return portal or origin, [item.lower() for item in ids], layers
 
 
 def _document_refs(
@@ -476,6 +476,8 @@ def create_plan(
     items: set[str] = set()
     services: set[str] = set()
     holds: set[str] = set()
+    viewer_layers: list[str] = []
+    viewer_root = None
     fingerprint = None
     deployment = app if isinstance(app, PortalDeployment) else None
     if isinstance(app, PortalDeployment):
@@ -490,8 +492,11 @@ def create_plan(
     elif SERVICE.fullmatch(app.rstrip("/")):
         services.add(_safe_url(app))
     else:
-        portal, initial_items = _portal_input(app, portal)
+        portal, initial_items, viewer_layers = _portal_input(app, portal)
+        if viewer_layers and initial_items:
+            viewer_root = initial_items[0]
         items.update(initial_items)
+        items.update(viewer_layers)
     if source:
         fingerprint, source_items, source_services = source_inventory(source)
         services.update(source_services)
@@ -529,6 +534,14 @@ def create_plan(
                 "Vector Tile Service",
             }:
                 _document_refs({"url": metadata.get("url")}, items, services, holds)
+                if item in viewer_layers and item_type in {"Feature Service", "Map Service"}:
+                    data = client.get_json(f"content/items/{item}/data", allow_empty=True)
+                    document["data"] = data
+                    if data:
+                        holds.add(
+                            "Verify the Map Viewer layer item settings, including "
+                            "filters, symbology and popups, in the migrated app."
+                        )
             else:
                 data = client.get_json(f"content/items/{item}/data")
                 document["data"] = data
@@ -679,6 +692,8 @@ def create_plan(
         **({"deploymentPageDigest": deployment.page_digest} if deployment else {}),
         "portal": client.portal_url,
         "items": sorted(visited),
+        **({"mapViewerRootItem": viewer_root} if viewer_root else {}),
+        **({"mapViewerLayerItems": viewer_layers} if viewer_layers else {}),
         **({"portalDocumentDigests": portal_documents} if portal_documents else {}),
         **({"serviceMetadataDigests": service_documents} if service_documents else {}),
         **({"basemapLayers": basemaps} if basemaps else {}),

@@ -3,8 +3,9 @@ from __future__ import annotations
 from typing import Any, Callable
 
 import pytest
+import requests
 
-from honua_migrate.assessment.diagnostics import PortalAuthError
+from honua_migrate.assessment.diagnostics import PortalApiError, PortalAuthError
 from honua_migrate.assessment.portal import PortalClient, RetryPolicy, TokenCredential
 from honua_migrate.assessment.portal.client import normalize_portal_url, redact_url
 
@@ -111,6 +112,36 @@ def test_client_exposes_no_write_helpers() -> None:
     assert not hasattr(client, "post")
     assert not hasattr(client, "put")
     assert not hasattr(client, "delete")
+
+
+@pytest.mark.parametrize(
+    ("status", "content", "allow_empty", "succeeds"),
+    [
+        (200, b"", True, True),
+        (204, b"", True, True),
+        (200, b"", False, False),
+        (200, b"<html>unavailable</html>", True, False),
+        (200, b'{"error":{"code":400}}', True, False),
+        (404, b"", True, False),
+    ],
+)
+def test_optional_item_data_requires_a_successful_response(
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    content: bytes,
+    allow_empty: bool,
+    succeeds: bool,
+) -> None:
+    response = requests.Response()
+    response.status_code = status
+    response._content = content
+    client = PortalClient("https://city.example")
+    monkeypatch.setattr(client.session, "get", lambda *args, **kwargs: response)
+    if succeeds:
+        assert client.get_json("content/items/example/data", allow_empty=allow_empty) == {}
+    else:
+        with pytest.raises(PortalApiError):
+            client.get_json("content/items/example/data", allow_empty=allow_empty)
 
 
 def test_normalize_portal_url_rejects_bad_port() -> None:
