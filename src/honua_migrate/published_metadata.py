@@ -234,6 +234,38 @@ def description(service: dict, layer: dict) -> dict:
     }
 
 
+def _layer_membership(service: dict, layer: dict) -> str | None:
+    """Resolve the direct endpoint's local ID in its own public service directory."""
+    membership = None
+    for collection in ("layers", "tables"):
+        members = service.get(collection, [])
+        if not isinstance(members, list):
+            return None
+        for member in members:
+            if not isinstance(member, dict) or type(member.get("id")) is not int:
+                return None
+            if member["id"] != layer["id"]:
+                continue
+            expected_kind = "Table" if collection == "tables" else "Feature Layer"
+            if (
+                membership is not None
+                or member.get("type") not in (None, expected_kind)
+                or layer.get("type") not in (None, expected_kind)
+                or member.get("subLayerIds") not in (None, [])
+            ):
+                return None
+            membership = collection
+    if layer.get("geometryType") and membership != "layers":
+        return None
+    return membership
+
+
+def _publication_description(service: dict, layer: dict) -> dict:
+    result = description(service, layer)
+    result["service"]["layerMembership"] = _layer_membership(service, layer)
+    return result
+
+
 def _preserved(source: Any, target: Any) -> bool:
     if isinstance(source, dict) and isinstance(target, dict):
         return all(
@@ -325,7 +357,9 @@ def metadata_gaps(source: dict, target: dict) -> list[str]:
             if scope == "layer" and key == "editingInfo":
                 continue
             value, actual = properties.get(key), target[scope].get(key)
-            if scope == "layer" and key in _DIMENSION_FLAGS:
+            if scope == "service" and key == "layerMembership":
+                same = value is not None and value == actual
+            elif scope == "layer" and key in _DIMENSION_FLAGS:
                 # Declarations can be omitted on both sides or published as the same boolean.
                 same = isinstance(value, bool) and actual is value
             elif (
@@ -585,7 +619,7 @@ def review_publications(
         entry: dict[str, Any] = {"binding": binding}
         layers[url] = entry
         try:
-            source = description(
+            source = _publication_description(
                 *published_layer(url, service_reader=read_source_service)
             )
             entry.update(source)
@@ -596,7 +630,7 @@ def review_publications(
                 else service_id
             )
             dest = f"{_safe_url(target, protect_transport=True)}/rest/services/{public_path}/FeatureServer/{binding['layerId']}"
-            published = description(
+            published = _publication_description(
                 *published_layer(dest, {"X-API-Key": key} if key else None)
             )
             gaps_before = metadata_gaps(source, published)
@@ -648,7 +682,9 @@ def review_publications(
                         source["layer"],
                         layer_writes,
                     )
-                published = description(*published_layer(dest, {"X-API-Key": key}))
+                published = _publication_description(
+                    *published_layer(dest, {"X-API-Key": key})
+                )
             entry["gaps"] = metadata_gaps(source, published)
             if (
                 "layer.fields" in entry["gaps"]

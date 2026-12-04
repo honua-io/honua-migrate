@@ -430,8 +430,10 @@ def test_reviewed_run_supplies_published_identity(
             or url == TARGET + "/rest/services/Public/roads/FeatureServer/96"
         )
         alias = "Road" if url.startswith(ROOT) or not lost_alias else "name"
-        return {"serviceDescription": "Roads"}, {
-            "fields": [{"name": "name", "alias": alias}]
+        local_id = 7 if url.startswith(ROOT) else 96
+        return {"serviceDescription": "Roads", "layers": [{"id": local_id}]}, {
+            "id": local_id,
+            "fields": [{"name": "name", "alias": alias}],
         }
 
     monkeypatch.setattr(published_metadata, "published_layer", published)

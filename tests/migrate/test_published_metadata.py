@@ -325,14 +325,104 @@ def test_empty_hosted_metadata_is_absent_only_if_optional():
         published_metadata.authored(LAYER, True, None)
 
 
+@pytest.mark.parametrize(
+    ("kind", "source_roster", "target_roster", "matched"),
+    [
+        (
+            "Feature Layer",
+            {"layers": [{"id": 7}]},
+            {"layers": [{"id": 9}, {"id": 1}]},
+            True,
+        ),
+        ("Table", {"tables": [{"id": 7}]}, {"tables": [{"id": 1}]}, True),
+        (
+            "Feature Layer",
+            {"layers": [{"id": 7, "subLayerIds": None}]},
+            {"layers": [{"id": 1, "type": "Feature Layer", "subLayerIds": []}]},
+            True,
+        ),
+        (
+            "Feature Layer",
+            {"layers": [{"id": 7}]},
+            {"layers": [{"id": 1, "type": "Table"}]},
+            False,
+        ),
+        (
+            "Table",
+            {"tables": [{"id": 7}]},
+            {"tables": [{"id": 1, "type": "Feature Layer"}]},
+            False,
+        ),
+        (
+            "Feature Layer",
+            {"layers": [{"id": 7}]},
+            {"layers": [{"id": 1, "subLayerIds": [17]}]},
+            False,
+        ),
+        ("Feature Layer", {"layers": [{"id": 7}]}, {"layers": [{"id": 7}]}, False),
+        ("Feature Layer", {"layers": [{"id": 7}]}, {"tables": [{"id": 1}]}, False),
+        ("Feature Layer", {"layers": [{"id": 7}]}, {"layers": [{"id": 1}] * 2}, False),
+        (
+            "Feature Layer",
+            {"layers": [{"id": 7}]},
+            {"layers": [{"id": 1}], "tables": [{"id": 1}]},
+            False,
+        ),
+        ("Feature Layer", {"layers": [{"id": 7}]}, {"layers": [{"id": True}]}, False),
+        ("Feature Layer", {"layers": [{"id": 7}]}, {"layers": [{"id": 1.0}]}, False),
+        ("Feature Layer", {"layers": [{"id": 7}]}, {"layers": [{"id": "1"}]}, False),
+        ("Feature Layer", {"layers": [{"id": 7}]}, {"layers": {"id": 1}}, False),
+        ("Feature Layer", {}, {}, False),
+        ("Feature Layer", {"tables": [{"id": 7}]}, {"tables": [{"id": 1}]}, False),
+    ],
+)
+@responses.activate
+def test_review_requires_discoverable_member_in_the_correct_collection(
+    kind, source_roster, target_roster, matched
+):
+    target = "https://honua.example"
+    destination = target + "/rest/services/roads/FeatureServer"
+    for root, layer_id, roster in (
+        (ROOT, 7, source_roster),
+        (destination, 1, target_roster),
+    ):
+        responses.get(
+            root, json={"description": "Survey", "hasMetadata": False, **roster}
+        )
+        responses.get(root + "/info/iteminfo", status=404)
+        url = f"{root}/{layer_id}"
+        responses.get(
+            url,
+            json={
+                "id": layer_id,
+                "name": "Roads",
+                "type": kind,
+                "fields": [FIELD],
+                "hasMetadata": False,
+            },
+        )
+        responses.get(url + "/iteminfo", status=404)
+    bindings = {LAYER: {"serviceId": "roads", "layerId": 1}}
+    records, gaps = published_metadata.review_publications(bindings, target)
+    assert (
+        gaps
+        == records[LAYER]["gaps"]
+        == ([] if matched else ["service.layerMembership"])
+    )
+    assert len(responses.calls) == 8
+
+
 @responses.activate
 def test_multilayer_review_reads_shared_publisher_metadata_once_per_review(monkeypatch):
     target = "https://honua.example"
     destination = target + "/rest/services/roads/FeatureServer"
     monkeypatch.setenv("HONUA_API_KEY", "destination-only")
     bindings = {f"{ROOT}/{n}": {"serviceId": "roads", "layerId": n} for n in (3, 7)}
+    roster = {"layers": [{"id": 3}, {"id": 7}]}
     for root in (ROOT, destination):
-        responses.get(root, json={"description": "Survey", "hasMetadata": True})
+        responses.get(
+            root, json={"description": "Survey", "hasMetadata": True, **roster}
+        )
         responses.get(root + "/info/iteminfo", json=CARD)
         responses.get(root + "/info/metadata", body=XML)
         for n in (3, 7):
@@ -346,7 +436,9 @@ def test_multilayer_review_reads_shared_publisher_metadata_once_per_review(monke
             responses.get(layer, json=details)
             responses.get(layer + "/iteminfo", json=CARD)
             responses.get(layer + "/metadata", body=XML)
-    responses.get(destination, json={"description": "Changed", "hasMetadata": True})
+    responses.get(
+        destination, json={"description": "Changed", "hasMetadata": True, **roster}
+    )
 
     records, gaps = published_metadata.review_publications(bindings, target)
     assert gaps == ["service.description"]
@@ -359,16 +451,20 @@ def test_multilayer_review_reads_shared_publisher_metadata_once_per_review(monke
     assert len(source_calls) == 9
 
     responses.replace(
-        responses.GET, ROOT, json={"description": "Changed", "hasMetadata": True}
+        responses.GET,
+        ROOT,
+        json={"description": "Changed", "hasMetadata": True, **roster},
     )
     _, gaps = published_metadata.review_publications(bindings, target)
     assert gaps == []
     responses.assert_call_count(ROOT + "?f=json", 2)
 
 
-@pytest.mark.parametrize("served", [True, False])
+@pytest.mark.parametrize(
+    ("served", "still_listed"), [(True, True), (False, True), (True, False)]
+)
 @responses.activate
-def test_only_public_readback_clears_renderer_gap(served, monkeypatch):
+def test_only_public_readback_clears_renderer_gap(served, still_listed, monkeypatch):
     target = "https://honua.example"
     dest = target + "/rest/services/roads/FeatureServer/1"
     endpoint = target + "/api/v1/admin/metadata/layers/11/drawing-info"
@@ -384,12 +480,13 @@ def test_only_public_readback_clears_renderer_gap(served, monkeypatch):
     def read_layer(url, headers=None, *, service_reader=None):
         if url == LAYER:
             assert headers is None
-            return {}, layer
+            return {"layers": [{"id": 7}]}, dict(layer, id=7)
         assert url == dest and headers == {"X-API-Key": "destination-only"}
         result = dict(layer)
         if not applied or not served:
             result.pop("drawingInfo")
-        return {}, result
+        roster = [{"id": 1}] if not applied or still_listed else []
+        return {"layers": roster}, dict(result, id=1)
 
     def apply(request):
         applied.append(json.loads(request.body))
@@ -403,7 +500,10 @@ def test_only_public_readback_clears_renderer_gap(served, monkeypatch):
     assert gaps == ["layer.drawingInfo"] and not applied
     records, gaps = published_metadata.review_publications(bindings, target, apply=True)
     assert applied == [RENDERER]
-    assert gaps == ([] if served else ["layer.drawingInfo"])
+    expected = [] if served else ["layer.drawingInfo"]
+    if not still_listed:
+        expected.append("service.layerMembership")
+    assert gaps == expected
     assert records[LAYER]["layer"]["drawingInfo"] == RENDERER
 
 
@@ -580,9 +680,11 @@ def test_service_edits_need_a_reviewed_dedicated_binding_and_public_readback(
 
     def read(url, headers=None, *, service_reader=None):
         if url == LAYER:
-            return {"serviceDescription": "Survey roads"}, layer
-        result = {"name": "Roads"}
-        service = {}
+            return {"serviceDescription": "Survey roads", "layers": [{"id": 7}]}, dict(
+                layer, id=7
+            )
+        result = {"id": 1, "name": "Roads"}
+        service = {"layers": [{"id": 1}]}
         for url, _ in writes:
             if url == discovery_path and case != "etag-conflict":
                 service["serviceDescription"] = "Survey roads"
