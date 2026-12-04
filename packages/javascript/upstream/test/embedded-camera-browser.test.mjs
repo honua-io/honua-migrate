@@ -146,7 +146,7 @@ function tileAddress(zoom, longitude, latitude) {
   return "/atlas/VectorTileServer/tile/" + [zoom, y, x].join("/") + ".pbf";
 }
 
-async function openVectorViewer(page, brokenReference = false) {
+async function openVectorViewer(page, {brokenReference = false, unavailableTiles, paintedTile, bounds} = {}) {
   const requests = [];
   await page.route("https://tiles.example.test/**", async route => {
     const {pathname,search} = new URL(route.request().url());
@@ -160,13 +160,14 @@ async function openVectorViewer(page, brokenReference = false) {
     if (pathname === "/styles/background.json" || pathname === "/styles/reference.json") {
       const reference = pathname.endsWith("reference.json");
       if (reference && brokenReference) return route.fulfill({status:404,body:""});
-      return route.fulfill({json:{version:8,sources:{survey:{type:"vector",url:".."+service,attribution:reference ? "City labels" : "City base"}},
+      return route.fulfill({json:{version:8,sources:{survey:{type:"vector",url:".."+service,bounds,attribution:reference ? "City labels" : "City base"}},
         layers:[{id:"area",type:"fill",source:"survey","source-layer":"area",paint:{"fill-color":reference ? "#0000ff" : "#ff0000"}}]}});
     }
     const tile = /^\/atlas\/VectorTileServer\/tile\/(\d+)\/\d+\/\d+\.pbf$/.exec(pathname);
     if (tile) {
       const zoom = Number(tile[1]);
-      const painted = [tileAddress(zoom,30.5,30.5),tileAddress(zoom,100,40)].includes(pathname);
+      const painted = paintedTile?.(pathname) ?? [tileAddress(zoom,30.5,30.5),tileAddress(zoom,100,40)].includes(pathname);
+      if (unavailableTiles?.(pathname,zoom) ?? !painted) return route.fulfill({status:404,body:""});
       return route.fulfill({contentType:"application/vnd.mapbox-vector-tile",body:painted ? vectorTile : Buffer.alloc(0)});
     }
     return route.fulfill({status:404,body:""});
@@ -211,10 +212,54 @@ for (const [profile,options] of [["desktop",{viewport:{width:1200,height:800}}],
   });
 }
 
+test("unavailable vector tiles produce a visible alert that follows the current view", async () => {
+  const page = await browser.newPage();
+  try {
+    const requests = await openVectorViewer(page, {unavailableTiles:(path,zoom) => path !== tileAddress(zoom,100,40)});
+    assert(requests.some(path => path.endsWith(".pbf")));
+    const alert = page.getByRole("alert");
+    assert.match(await alert.innerText(), /No vector basemap tiles/);
+    assert(await alert.isVisible());
+    assert.deepEqual(await paintedCenter(page,18), [221,221,221]);
+    const original = await page.evaluate(() => {
+      const map = window.qualificationMap;
+      return {center:map.getCenter(),zoom:map.getZoom()};
+    });
+    await page.evaluate(() => window.qualificationMap.setView([40,100],8,{animate:false}));
+    await page.waitForFunction(() => !document.querySelector("#status").textContent);
+    await page.locator('path[data-object-id="7"]').click();
+    await page.getByRole("heading",{name:"Site"}).waitFor();
+    await page.evaluate(({center,zoom}) => window.qualificationMap.setView(center,zoom,{animate:false}),original);
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("No vector basemap tiles"));
+  } finally {
+    await page.close();
+  }
+});
+
+for (const scenario of ["offscreen polygon", "bounded source"]) {
+  test("a blank viewport reports missing vector tiles (" + scenario + ")", async () => {
+    const page = await browser.newPage({viewport:{width:1200,height:800}});
+    try {
+      const offscreen = "/atlas/VectorTileServer/tile/8/106/149.pbf";
+      const bounded = scenario === "bounded source";
+      const requests = await openVectorViewer(page, bounded
+        ? {bounds:[30.49,30.49,30.51,30.51],unavailableTiles:() => true}
+        : {paintedTile:path => path === offscreen});
+      const tiles = new Set(requests.filter(path => path.endsWith(".pbf")));
+      if (bounded) assert.deepEqual([...tiles], [tileAddress(8,30.5,30.5)]);
+      else assert(tiles.has(offscreen) && tiles.size > 1);
+      assert.deepEqual(await paintedCenter(page,18), [221,221,221]);
+      assert.match(await page.getByRole("alert").innerText(), /No vector basemap tiles/);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 test("an unavailable reference style is visible to the reviewer",async () => {
   const page = await browser.newPage();
   try {
-    const requests = await openVectorViewer(page,true);
+    const requests = await openVectorViewer(page,{brokenReference:true});
     assert.match(await page.getByRole("alert").innerText(),/Could not display the referenced basemap/);
     assert(!requests.some(path => path.includes("root.json")));
     const rgb = await paintedCenter(page,18);

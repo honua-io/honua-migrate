@@ -1,7 +1,7 @@
 // Vite bundles the ESM worker and its shared imports into the generated application.
 export const vectorBasemapImports = `
 import { maplibreGL } from "@maplibre/maplibre-gl-leaflet";
-import { setWorkerUrl } from "maplibre-gl";
+import { addProtocol, setWorkerUrl } from "maplibre-gl";
 import worker from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 setWorkerUrl(worker);
@@ -26,7 +26,7 @@ async function addVectorBasemap(spec,index,services) {
   if (style.version !== 8 || !Array.isArray(style.layers) || !style.sources ||
       Object.keys(style.sources).length !== 1 || style.imports || style.terrain ||
       (style.projection && style.projection.type !== "mercator")) throw Error("Unsupported vector style");
-  const source = Object.values(style.sources)[0];
+  const [sourceId,source] = Object.entries(style.sources)[0];
   const allowedOrigins = new Set([new URL(spec.url).origin,new URL(spec.styleUrl).origin]);
   function resource(value) {
     if (typeof value !== "string" || !value.trim()) throw Error("Missing style resource");
@@ -38,7 +38,9 @@ async function addVectorBasemap(spec,index,services) {
   if (source.type !== "vector" || source.tiles || resource(source.url).replace(/\\/$/,"") !== spec.url ||
       (source.scheme && source.scheme !== "xyz")) throw Error("Style uses a different tile source");
   delete source.url;
-  source.tiles = [spec.url+"/tile/{z}/{y}/{x}.pbf"];
+  const protocol = "honua-vector-"+index, prefix = protocol+"://tiles/";
+  const missing = new Set();
+  source.tiles = [prefix+"{z}/{y}/{x}"];
   source.minzoom = Math.max(source.minzoom ?? 0,grid.lods[0].level);
   source.maxzoom = Math.min(source.maxzoom ?? 30,grid.lods.at(-1).level);
   if (style.glyphs) style.glyphs = resource(style.glyphs);
@@ -50,11 +52,33 @@ async function addVectorBasemap(spec,index,services) {
     text.textContent = credit;
     return text.innerHTML;
   });
+  // MapLibre treats HTTP 404 as an empty tile. Remember it so the viewer can
+  // distinguish an unavailable viewport from an available, sparsely populated one.
+  addProtocol(protocol,async (request,controller) => {
+    const key = request.url.slice(prefix.length), coordinates = key.split("/");
+    if (!request.url.startsWith(prefix) || coordinates.length !== 3 ||
+        !coordinates.every(part => /^[0-9]+$/.test(part))) throw Error("Invalid vector tile address");
+    const response = await fetch(spec.url+"/tile/"+key+".pbf",{
+      credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",signal:controller.signal});
+    if (response.status === 404) {
+      missing.delete(key);
+      missing.add(key);
+      if (missing.size > 4096) missing.delete(missing.values().next().value);
+      return {data:new ArrayBuffer(0)};
+    }
+    if (!response.ok) throw Error("Basemap tile unavailable");
+    missing.delete(key);
+    return {data:await response.arrayBuffer(),cacheControl:response.headers.get("cache-control"),
+      expires:response.headers.get("expires"),etag:response.headers.get("etag") ?? undefined};
+  });
   const layer = maplibreGL({style,pane:spec.isReference ? "basemapReference" : "tilePane",
     attributionControl:false,interactive:false,canvasContextAttributes:{alpha:true},
-    transformRequest:url => ({url:resource(url),credentials:"omit",referrerPolicy:"no-referrer"})});
+    transformRequest:(url,type) => ({url:type === "Tile" && url.startsWith(prefix) ? url : resource(url),credentials:"omit",referrerPolicy:"no-referrer"})});
   layer.on("add",() => { for (const credit of attributions) map.attributionControl?.addAttribution(credit); });
-  layer.on("remove",() => { for (const credit of attributions) map.attributionControl?.removeAttribution(credit); });
+  layer.on("remove",() => {
+    setError(layer,undefined);
+    for (const credit of attributions) map.attributionControl?.removeAttribution(credit);
+  });
   const minScale = spec.minScale ?? service.minScale, maxScale = spec.maxScale ?? service.maxScale;
   function update() {
     const scale = 591657527.591555 / 2 ** map.getZoom();
@@ -67,6 +91,22 @@ async function addVectorBasemap(spec,index,services) {
     Object.assign(layer.getContainer().style,{position:"absolute",zIndex:String(index+1),opacity:String(spec.opacity ?? 1),pointerEvents:"none"});
     const renderer = layer.getMaplibreMap();
     renderer.on("error",() => reportError("Some vector basemap resources could not be loaded."));
+    renderer.on("idle",() => {
+      // The GL canvas includes a buffer beyond Leaflet's visible edges. A tile
+      // in that buffer, or outside the source bounds, cannot establish coverage.
+      const pixels = map.getPixelBounds(), worldWidth = map.getPixelWorldBounds().getSize().x;
+      const tileSource = renderer.getSource(sourceId);
+      const visible = renderer.coveringTiles({tileSize:512,minzoom:source.minzoom,maxzoom:source.maxzoom}).filter(tile => {
+        if (!tileSource.hasTile(tile)) return false;
+        const {x,y,z} = tile.canonical, size = worldWidth / 2 ** z;
+        const left = x * size + tile.wrap * worldWidth, top = y * size;
+        return left < pixels.max.x && left+size > pixels.min.x && top < pixels.max.y && top+size > pixels.min.y;
+      });
+      const unavailable = visible.length > 0 && visible.every(({canonical:{z,y,x}}) => missing.has([z,y,x].join("/")));
+      const viewport = map.getContainer().getBoundingClientRect(), canvas = renderer.getCanvas().getBoundingClientRect();
+      const box = [[viewport.left-canvas.left,viewport.top-canvas.top],[viewport.right-canvas.left,viewport.bottom-canvas.top]];
+      setError(layer,unavailable && !renderer.queryRenderedFeatures(box).length ? "No vector basemap tiles were available for this view." : undefined);
+    });
     return new Promise(resolve => {
       const timeout = setTimeout(() => {
         reportError("The vector basemap did not finish drawing.");

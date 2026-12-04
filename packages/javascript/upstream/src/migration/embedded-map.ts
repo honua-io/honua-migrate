@@ -115,7 +115,7 @@ export function convertEmbeddedMap(
     return;
   }
   const literal = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
-  const vectorBasemap = Array.isArray(config.basemapLayers) && config.basemapLayers.some(layer => layer?.styleUrl);
+  const vectorBasemap = Array.isArray(config.basemapLayers) && config.basemapLayers.some((layer) => layer?.styleUrl);
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${match[1]}</title><style>
 html,body{height:100%;margin:0}body{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;font:16px system-ui}
@@ -139,12 +139,14 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { HonuaClient } from "@honua/sdk/grpc-web";
 const config = ${literal(config)};
-const errors = new Set();
-function reportError(message) {
-  if (errors.has(message)) return;
-  errors.add(message);
-  document.querySelector("#status").textContent = [...errors].join(" ");
+const errors = new Map();
+function setError(key,message) {
+  if (message === errors.get(key)) return;
+  if (message) errors.set(key,message);
+  else errors.delete(key);
+  document.querySelector("#status").textContent = [...new Set(errors.values())].join(" ");
 }
+function reportError(message) { setError(message,message); }
 ${config.unsupportedBasemap === true ? 'reportError("The source basemap could not be converted.");' : ""}
 const client = new HonuaClient({baseUrl:${literal(target)},transport:"grpc-web"});
 const [west,south,east,north] = config.extent;
