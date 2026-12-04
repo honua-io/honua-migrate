@@ -363,7 +363,7 @@ _EXTENT_KEYS = frozenset(
 
 
 def _spatial_differences(source: dict, target: dict, gaps: list[str]) -> dict:
-    """Describe spatial gaps using public schema keys and counts only."""
+    """Describe spatial gaps without retaining coordinates or CRS definitions."""
     result = {}
     for path in sorted(_SPATIAL_PATHS.intersection(gaps)):
         scope, key = path.split(".")
@@ -376,6 +376,7 @@ def _spatial_differences(source: dict, target: dict, gaps: list[str]) -> dict:
             continue
 
         counts: dict[str, Counter[str]] = defaultdict(Counter)
+        detail: dict = {}
 
         def compare_fields(original, published, allowed, prefix=""):
             for name, value in original.items():
@@ -392,13 +393,23 @@ def _spatial_differences(source: dict, target: dict, gaps: list[str]) -> dict:
                     compare_fields(value, actual, _REFERENCE_KEYS, label + ".")
                 else:
                     counts["different" if name in published else "missing"][label] += 1
+                    if name == "wkid" and name in allowed:
+                        latest = original.get("latestWkid")
+                        if all(
+                            type(code) is int and code > 0
+                            for code in (value, latest, actual)
+                        ):
+                            detail["targetWkidMatchesSourceLatest"] = actual == latest
 
         allowed = _REFERENCE_KEYS if key.endswith("Reference") else _EXTENT_KEYS
         compare_fields(left, right, allowed)
-        result[path] = {
-            kind: dict(sorted(fields.items()))
-            for kind, fields in sorted(counts.items())
-        }
+        detail.update(
+            {
+                kind: dict(sorted(fields.items()))
+                for kind, fields in sorted(counts.items())
+            }
+        )
+        result[path] = detail
     return result
 
 

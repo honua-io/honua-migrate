@@ -746,11 +746,38 @@ def test_spatial_readback_explains_gaps_without_emitting_publisher_values(monkey
         "service.initialExtent": {
             "different": {"xmin": 1, "spatialReference.wkid": 1},
             "missing": {"spatialReference.wkt": 1},
+            "targetWkidMatchesSourceLatest": True,
         },
     }
     assert gaps == sorted(expected)
     assert records[LAYER]["spatialDifferences"] == expected
     assert calls == [LAYER, target + "/rest/services/roads/FeatureServer/7"]
+
+
+@pytest.mark.parametrize(
+    ("latest", "target_code", "expected"),
+    [
+        (3857, 3857, True),
+        (3857, 4326, False),
+        (True, 1, None),
+        (3857, "3857", None),
+        (None, 3857, None),
+        (0, 3857, None),
+    ],
+)
+def test_service_reference_wkid_diagnostic_preserves_exact_verdict(
+    latest, target_code, expected
+):
+    key = "service.spatialReference"
+    source = {"service": {"spatialReference": {"wkid": 102100, "latestWkid": latest}}}
+    target = {"service": {"spatialReference": {"wkid": target_code}}}
+    gaps = published_metadata.metadata_gaps(source, target)
+    assert gaps == [key]
+    diagnostics = published_metadata._spatial_differences(source, target, gaps)[key]
+    if expected is None:
+        assert "targetWkidMatchesSourceLatest" not in diagnostics
+    else:
+        assert diagnostics["targetWkidMatchesSourceLatest"] is expected
 
 
 def test_field_differences_are_content_free_and_do_not_relax_readback():

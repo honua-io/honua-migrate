@@ -54,7 +54,7 @@ When the published field schema differs, the summary counts case changes in fiel
 
 The paging check sends the same ordered, ID-only query to the publisher and Honua. It compares `displayFieldName` on each page, including whether the publisher omits it or returns an empty string. The layer's `displayField` is checked separately on the layer resource. The summary records the paging verdict and counts.
 
-For published extents and coordinate systems, the summary identifies which standard properties are missing or have different values. Coordinates and coordinate system definitions stay in scratch.
+For published extents and coordinate systems, the summary identifies which standard properties are missing or have different values. When the published WKID differs, `targetWkidMatchesSourceLatest` records whether it matches the publisher’s numeric `latestWkid`. This helps explain a legacy alias while the exact metadata comparison still flags the difference. Coordinates and coordinate system definitions stay in scratch.
 
 ```sh
 python tests/real_apps/municipal.py cambridge-gardens --compose ../honua-server/docker-compose.yml
