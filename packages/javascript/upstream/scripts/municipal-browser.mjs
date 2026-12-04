@@ -6,7 +6,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, devices } from "playwright-core";
-import { checkPaintedMarkers } from "./marker-paint.cjs";
+import { vectorBasemapReads } from "./municipal-basemap.mjs";
+import { checkPaintedMarkers, visiblePaintFraction } from "./marker-paint.cjs";
 import { decodeQuery, rpcPath } from "./real-app-evidence.mjs";
 
 const layer = "https://services.arcgis.com/ZOyb2t4B0UYuYNYH/arcgis/rest/services/P_Patch/FeatureServer/0";
@@ -157,7 +158,9 @@ async function verifySource(page, {selectionFile, profile, activate, memberCache
   await until(async () => (await level()) === start);
   await sourceMap.dispose();
   const points = predicates.map(where => memberCache.get(where).points);
-  await writeFile(selectionFile, JSON.stringify({samples,predicates,points,extent:config.extent}));
+  const basemaps = sourceMapData.baseMap.baseMapLayers.map(({url,styleUrl,isReference}) => ({url,styleUrl,isReference}));
+  assert.deepEqual(basemaps.map(spec => Boolean(spec.isReference)), [false,true]);
+  await writeFile(selectionFile, JSON.stringify({samples,predicates,points,extent:config.extent,basemaps}));
   return {samples, members};
 }
 
@@ -412,14 +415,33 @@ async function verifyTarget(page, {selectionFile, profile, activate, mark, inven
   const [binding] = Object.values(JSON.parse(process.env.HONUA_MIGRATION_BINDINGS));
   const endpoint = process.env.HONUA_MIGRATION_TARGET.replace(/\/$/,"") + rpcPath;
   const reads = [];
+  const seattle = inventory.pointRows ? undefined : JSON.parse(await readFile(selectionFile));
+  const basemaps = vectorBasemapReads(seattle?.basemaps ?? [], new URL(layer).pathname.split("/")[1]);
   let blocked = 0, errors = 0;
-  page.on("pageerror", () => errors++);
-  await page.context().routeWebSocket("**/*", socket => { blocked++; socket.close(); });
+  const network = diagnostics.network = {style:0, tileService:0, tile:0, basemapError:0, other:0, socket:0, pageError:0, rpcError:0};
+  page.on("pageerror", () => { network.pageError++; errors++; });
+  await page.context().routeWebSocket("**/*", socket => { network.socket++; blocked++; socket.close(); });
   await page.context().route("**/*", async route => {
     const request = route.request();
     const u = new URL(request.url());
     if (u.origin === app && ["GET","HEAD"].includes(request.method())) return route.continue();
+    const resource = basemaps.classify(u, request.method());
+    if (resource) {
+      try {
+        const response = await route.fetch({maxRedirects:0});
+        try {
+          assert(response.ok() || (resource === "tile" && response.status() === 404));
+          if (resource === "style") basemaps.addStyle(u.href, await response.json());
+          await route.fulfill({response});
+        } finally { await response.dispose(); }
+      } catch { network.basemapError++; errors++; await route.abort().catch(() => {}); }
+      return;
+    }
     if (u.href !== endpoint || !["POST","OPTIONS"].includes(request.method())) {
+      const kind = /\/styles\/root\.json$/i.test(u.pathname) ? "style"
+        : /\/VectorTileServer\/?$/i.test(u.pathname) ? "tileService"
+        : /\/tile\/\d+\/\d+\/\d+\.pbf$/i.test(u.pathname) ? "tile" : "other";
+      network[kind]++;
       blocked++;
       return route.abort();
     }
@@ -433,10 +455,10 @@ async function verifyTarget(page, {selectionFile, profile, activate, mark, inven
         }
         await route.fulfill({response});
       } finally { await response.dispose(); }
-    } catch { errors++; await route.abort().catch(() => {}); }
+    } catch { network.rpcError++; errors++; await route.abort().catch(() => {}); }
   });
   mark("targetMarkers");
-  if (inventory.pointRows) await observeLeafletMap(page);
+  await observeLeafletMap(page);
   await page.goto(app, {waitUntil:"domcontentloaded"});
   await checkViewport(page, profile);
   if (inventory.pointRows) {
@@ -517,7 +539,49 @@ async function verifyTarget(page, {selectionFile, profile, activate, mark, inven
     if (paired) assert(diagnostics.cameraMatchedSource, "Opening maps differ by more than two source CSS pixels");
     return {samples:[observed], members:[readIds.map(k => [k])], initialIds, queries:reads.length};
   }
-  const {samples: selected, predicates, points, extent} = JSON.parse(await readFile(selectionFile));
+  const {samples: selected, predicates, points, extent} = seattle;
+  mark("targetBasemap");
+  await page.locator('#map[aria-busy="false"]').waitFor({timeout:45000});
+  const status = await page.locator("#status").innerText();
+  diagnostics.requestedStyles = basemaps.styleLayers.size;
+  diagnostics.basemapStatus = status.includes("tile coordinate system") ? "unsupportedTileCrs" : !status ? "clear" : status.includes("No vector basemap tiles") ? "noTiles" :
+    status.includes("did not finish drawing") ? "timeout" : status.includes("resources could not be loaded") ? "resource" :
+    status.includes("source basemap") ? "unsupported" : "error";
+  const rendered = await page.evaluate(() => {
+    const map = window.qualificationMap, features = {};
+    const viewport = map.getContainer().getBoundingClientRect();
+    map.eachLayer(layer => {
+      const renderer = layer.getMaplibreMap?.();
+      if (!renderer) return;
+      const canvas = renderer.getCanvas().getBoundingClientRect();
+      const box = [[viewport.left-canvas.left,viewport.top-canvas.top], [viewport.right-canvas.left,viewport.bottom-canvas.top]];
+      features[layer.options.pane] = {
+        count:renderer.queryRenderedFeatures(box).length,
+        layers:renderer.getStyle().layers.map(layer => layer.id),
+      };
+    });
+    return features;
+  });
+  diagnostics.basemapFeatures = Object.fromEntries(Object.entries(rendered).map(([pane, data]) => [pane, data.count]));
+  assert.equal(diagnostics.basemapStatus, "clear");
+  assert.equal(basemaps.styleLayers.size, seattle.basemaps.length);
+  for (const {styleUrl,isReference} of seattle.basemaps) {
+    const pane = rendered[isReference ? "basemapReference" : "tilePane"];
+    assert(pane?.count > 0);
+    assert(JSON.stringify(pane.layers) === JSON.stringify(basemaps.styleLayers.get(styleUrl)),
+      "Rendered style layers do not match the publisher's pane");
+  }
+  diagnostics.basemapStylesMatched = true;
+  const cityCredit = page.locator("footer").getByText(/Seattle/i).filter({visible:true}).first();
+  await cityCredit.waitFor({state:"visible"});
+  diagnostics.cityCreditVisible = true;
+  diagnostics.basemapPaint = {};
+  for (const pane of ["tile-pane", "basemap-reference-pane"]) {
+    const fraction = await visiblePaintFraction(page, page.locator("#map"), page.locator(".leaflet-" + pane));
+    diagnostics.basemapPaint[pane] = fraction;
+    assert(fraction > 0.0001, "Each publisher basemap layer must visibly paint in the opening viewport");
+  }
+  mark("targetMarkers");
   const markers = i => page.locator('path[data-overlay="' + overlays[i] + '"]');
   await until(async () => {
     assert.equal(blocked + errors, 0);
@@ -609,7 +673,8 @@ export async function verifyGarden(scratch, inventory) {
       sourceMapData = await response.json();
     }
     await until(async () => { assert.equal(server.exitCode,null); return fetch(app).then(r=>r.ok,()=>false); },10000);
-    browser = await chromium.launch();
+    browser = await chromium.launch(mode !== "baseline" && !inventory.pointRows ?
+      {args:["--use-angle=swiftshader","--enable-unsafe-swiftshader"]} : {});
     for (const [name, options] of Object.entries(profiles)) {
       profile = name;
       diagnostics = {};
@@ -634,6 +699,11 @@ export async function verifyGarden(scratch, inventory) {
             counts[name].cameraMatchedSource = diagnostics.cameraMatchedSource === true;
             counts[name].cameraErrorPixels = diagnostics.cameraErrorPixels;
           }
+        }
+        if (diagnostics.basemapPaint) {
+          counts[name].basemapPaint = diagnostics.basemapPaint;
+          counts[name].basemapStylesMatched = diagnostics.basemapStylesMatched;
+          counts[name].cityCreditVisible = diagnostics.cityCreditVisible;
         }
         if (mode !== "baseline") counts[name].paintedMarkers = diagnostics.paintedMarkers;
         verifiedQueries += queries;

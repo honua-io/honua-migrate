@@ -499,6 +499,19 @@ def municipal_qualified(report):
                 or not 0 <= camera_error <= 2
             ):
                 return False
+        elif browser == SEATTLE_OVERLAYS:
+            paint = result.get("basemapPaint")
+            if (
+                result.get("basemapStylesMatched") is not True
+                or result.get("cityCreditVisible") is not True
+                or not isinstance(paint, dict)
+                or any(
+                    type(paint.get(pane)) not in (int, float)
+                    or not 0.0001 < paint[pane] <= 1
+                    for pane in ("tile-pane", "basemap-reference-pane")
+                )
+            ):
+                return False
         if (
             not isinstance(counts, list)
             or len(counts) != BROWSER_OVERLAYS[browser]

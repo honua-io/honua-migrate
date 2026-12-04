@@ -981,6 +981,7 @@ def test_saved_map_viewer_uses_authored_view_and_a_single_profiled_layer(monkeyp
         "styleUrl": "https://tiles.example.test/styles/background.json",
     }
     reference = {**vector, "styleUrl": "https://tiles.example.test/styles/labels.json", "isReference": True}
+    del reference["url"]  # Resolved from the style by the generated viewer.
     data["baseMap"] = {"baseMapLayers": [vector, reference]}
     seen.clear()
     with app_source.resolved_app(url, None) as (app, source):

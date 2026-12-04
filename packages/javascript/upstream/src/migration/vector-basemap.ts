@@ -14,20 +14,28 @@ async function readBasemapJson(url) {
   return response.json();
 }
 async function addVectorBasemap(spec,index,services) {
-  if (!services.has(spec.url)) services.set(spec.url,readBasemapJson(spec.url+"?f=json"));
-  const [service,style] = await Promise.all([services.get(spec.url),readBasemapJson(spec.styleUrl)]);
-  const grid = service.tileInfo, sr = grid?.spatialReference;
-  if (![3857,102100,102113,900913].includes(sr?.latestWkid ?? sr?.wkid) ||
-      grid.rows !== 512 || grid.cols !== 512 || !(Math.abs(grid.origin?.x + 20037508.342789) < .01) ||
-      !(Math.abs(grid.origin?.y - 20037508.342789) < .01) || !Array.isArray(grid.lods) || !grid.lods.length ||
-      !grid.lods.every(({level,resolution},i,lods) => Number.isInteger(level) && level >= 0 && level <= 30 &&
-        (i === 0 || level === lods[i-1].level+1) && Math.abs(resolution * 2 ** level - 78271.516964) < .02) ||
-      !Array.isArray(service.tiles) || !service.tiles.includes("tile/{z}/{y}/{x}.pbf")) throw Error("Unsupported vector cache");
+  const style = await readBasemapJson(spec.styleUrl);
   if (style.version !== 8 || !Array.isArray(style.layers) || !style.sources ||
       Object.keys(style.sources).length !== 1 || style.imports || style.terrain ||
       (style.projection && style.projection.type !== "mercator")) throw Error("Unsupported vector style");
   const [sourceId,source] = Object.entries(style.sources)[0];
-  const allowedOrigins = new Set([new URL(spec.url).origin,new URL(spec.styleUrl).origin]);
+  if (source.type !== "vector" || typeof source.url !== "string" || !source.url.trim() ||
+      (source.scheme && source.scheme !== "xyz")) throw Error("Unsupported vector source");
+  const styleAddress = new URL(spec.styleUrl);
+  const address = new URL(source.url,styleAddress);
+  const serviceUrl = address.href.replace(/\\/$/,"");
+  if (address.protocol !== "https:" || address.username || address.password || address.search || address.hash ||
+      !/\\/VectorTileServer\\/?$/i.test(address.pathname) || decodeURIComponent(address.pathname).includes(";"))
+    throw Error("Unsupported tile service address");
+  if (spec.url !== undefined) {
+    if (spec.url !== serviceUrl) throw Error("Style uses a different tile source");
+  } else if (address.origin !== styleAddress.origin) {
+    const portalStyle = /^https:\\/\\/(?:www|[a-z0-9-]+\\.maps)\\.arcgis\\.com\\/sharing\\/rest\\/content\\/items\\/[a-f0-9]{32}\\/resources\\/styles\\/[^/?#]+\\.json$/i;
+    const hostedCache = /^https:\\/\\/tiles[0-9]*\\.arcgis\\.com\\/tiles\\/[a-z0-9]+\\/arcgis\\/rest\\/services\\/[a-z0-9_.%-]+\\/VectorTileServer$/i;
+    if (!portalStyle.test(styleAddress.href) || !hostedCache.test(serviceUrl) ||
+        /[%](?:2f|5c|25)/i.test(address.pathname)) throw Error("Unrecognized cross-origin tile source");
+  }
+  const allowedOrigins = new Set([address.origin,styleAddress.origin]);
   function resource(value) {
     if (typeof value !== "string" || !value.trim()) throw Error("Missing style resource");
     const url = new URL(value,spec.styleUrl);
@@ -35,8 +43,21 @@ async function addVectorBasemap(spec,index,services) {
         url.hash || decodeURIComponent(url.pathname).includes(";")) throw Error("Unsupported style resource");
     return url.href.replaceAll("%7B","{").replaceAll("%7D","}");
   }
-  if (source.type !== "vector" || source.tiles || resource(source.url).replace(/\\/$/,"") !== spec.url ||
-      (source.scheme && source.scheme !== "xyz")) throw Error("Style uses a different tile source");
+  if (source.tiles !== undefined && (!Array.isArray(source.tiles) || !source.tiles.length ||
+      !source.tiles.every(tile => resource(tile) === serviceUrl+"/tile/{z}/{y}/{x}.pbf")))
+    throw Error("Style uses a different tile template");
+  if (!services.has(serviceUrl)) services.set(serviceUrl,readBasemapJson(serviceUrl+"?f=json"));
+  const service = await services.get(serviceUrl);
+  const grid = service.tileInfo, sr = grid?.spatialReference;
+  if (sr && ![3857,102100,102113,900913].includes(sr.latestWkid ?? sr.wkid)) {
+    reportError("The vector basemap uses a tile coordinate system this viewer cannot display.");
+    return;
+  }
+  if (!sr || grid.rows !== 512 || grid.cols !== 512 || !(Math.abs(grid.origin?.x + 20037508.342789) < .01) ||
+      !(Math.abs(grid.origin?.y - 20037508.342789) < .01) || !Array.isArray(grid.lods) || !grid.lods.length ||
+      !grid.lods.every(({level,resolution},i,lods) => Number.isInteger(level) && level >= 0 && level <= 30 &&
+        (i === 0 || level === lods[i-1].level+1) && Math.abs(resolution * 2 ** level - 78271.516964) < .02) ||
+      !Array.isArray(service.tiles) || !service.tiles.includes("tile/{z}/{y}/{x}.pbf")) throw Error("Unsupported vector cache");
   delete source.url;
   const protocol = "honua-vector-"+index, prefix = protocol+"://tiles/";
   const missing = new Set();
@@ -58,7 +79,7 @@ async function addVectorBasemap(spec,index,services) {
     const key = request.url.slice(prefix.length), coordinates = key.split("/");
     if (!request.url.startsWith(prefix) || coordinates.length !== 3 ||
         !coordinates.every(part => /^[0-9]+$/.test(part))) throw Error("Invalid vector tile address");
-    const response = await fetch(spec.url+"/tile/"+key+".pbf",{
+    const response = await fetch(serviceUrl+"/tile/"+key+".pbf",{
       credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",signal:controller.signal});
     if (response.status === 404) {
       missing.delete(key);

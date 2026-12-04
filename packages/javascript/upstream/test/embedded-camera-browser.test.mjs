@@ -11,6 +11,9 @@ import { checkPaintedMarker } from "../scripts/marker-paint.cjs";
 import { cameraErrorPixels, observeLeafletMap, readLeafletCamera, sourceLayerReady } from "../scripts/municipal-browser.mjs";
 
 let root, server, browser, url;
+const cachePath = "/tiles/synthetic/arcgis/rest/services/atlas/VectorTileServer";
+const vectorCache = "https://tiles.arcgis.com" + cachePath;
+const referencePath = "/sharing/rest/content/items/" + "1".repeat(32) + "/resources/styles/reference.json";
 const layerTitle = "Neighborhood survey sites and public observation stations";
 before(async () => {
   root = await mkdtemp(join(tmpdir(), "honua-camera-"));
@@ -54,10 +57,10 @@ before(async () => {
   const unsupported = convertEmbeddedMap(source.replace(JSON.stringify(config),
     JSON.stringify({...config, unsupportedBasemap: true})), "http://127.0.0.1", bindings);
   await writeFile(join(root, "unsupported.html"), unsupported.html);
-  const service = "https://tiles.example.test/atlas/VectorTileServer";
+  const service = vectorCache;
   const vectorConfig = {...config, basemapLayers: [
     {url: service, styleUrl: "https://tiles.example.test/styles/background.json"},
-    {url: service, styleUrl: "https://tiles.example.test/styles/reference.json", isReference: true, opacity: 0.5},
+    {styleUrl: "https://www.arcgis.com" + referencePath, isReference: true, opacity: 0.5},
   ]};
   const vector = convertEmbeddedMap(source.replace(JSON.stringify(config), JSON.stringify(vectorConfig)), "http://127.0.0.1", bindings);
   assert.equal(vector.vectorBasemap, true);
@@ -143,27 +146,27 @@ function tileAddress(zoom, longitude, latitude) {
   const count = 2 ** zoom;
   const x = Math.floor((longitude + 180) / 360 * count);
   const y = Math.floor((1 - Math.asinh(Math.tan(latitude * Math.PI / 180)) / Math.PI) / 2 * count);
-  return "/atlas/VectorTileServer/tile/" + [zoom, y, x].join("/") + ".pbf";
+  return cachePath + "/tile/" + [zoom, y, x].join("/") + ".pbf";
 }
 
-async function openVectorViewer(page, {brokenReference = false, unavailableTiles, paintedTile, bounds} = {}) {
+async function openVectorViewer(page, {brokenReference = false, alternateTemplate = false, wkid = 3857, unavailableTiles, paintedTile, bounds} = {}) {
   const requests = [];
-  await page.route("https://tiles.example.test/**", async route => {
+  await page.route(u => ["tiles.example.test","www.arcgis.com","tiles.arcgis.com"].includes(u.hostname), async route => {
     const {pathname,search} = new URL(route.request().url());
     requests.push(pathname + search);
-    const service = "/atlas/VectorTileServer";
+    const service = cachePath;
     if (pathname === service && search === "?f=json") {
       return route.fulfill({json:{copyrightText:"City survey",tiles:["tile/{z}/{y}/{x}.pbf"],
-        tileInfo:{rows:512,cols:512,spatialReference:{wkid:3857},origin:{x:-20037508.342789,y:20037508.342789},
+        tileInfo:{rows:512,cols:512,spatialReference:{wkid},origin:{x:-20037508.342789,y:20037508.342789},
           lods:Array.from({length:15},(_,level) => ({level,resolution:78271.516964 / 2 ** level}))}}});
     }
-    if (pathname === "/styles/background.json" || pathname === "/styles/reference.json") {
+    if (pathname === "/styles/background.json" || pathname === referencePath) {
       const reference = pathname.endsWith("reference.json");
       if (reference && brokenReference) return route.fulfill({status:404,body:""});
-      return route.fulfill({json:{version:8,sources:{survey:{type:"vector",url:".."+service,bounds,attribution:reference ? "City labels" : "City base"}},
+      return route.fulfill({json:{version:8,sources:{survey:{type:"vector",url:vectorCache,tiles:[vectorCache + (reference && alternateTemplate ? "/archive/" : "/tile/") + "{z}/{y}/{x}.pbf"],bounds,attribution:reference ? "City labels" : "City base"}},
         layers:[{id:"area",type:"fill",source:"survey","source-layer":"area",paint:{"fill-color":reference ? "#0000ff" : "#ff0000"}}]}});
     }
-    const tile = /^\/atlas\/VectorTileServer\/tile\/(\d+)\/\d+\/\d+\.pbf$/.exec(pathname);
+    const tile = pathname.startsWith(cachePath) && /^\/tile\/(\d+)\/\d+\/\d+\.pbf$/.exec(pathname.slice(cachePath.length));
     if (tile) {
       const zoom = Number(tile[1]);
       const painted = paintedTile?.(pathname) ?? [tileAddress(zoom,30.5,30.5),tileAddress(zoom,100,40)].includes(pathname);
@@ -200,7 +203,7 @@ for (const [profile,options] of [["desktop",{viewport:{width:1200,height:800}}],
       await page.getByRole("heading",{name:"Site"}).waitFor();
       const credit = await page.locator(".leaflet-control-attribution").innerText();
       for (const label of ["City survey","City base","City labels"]) assert.equal(credit.split(label).length - 1,1,credit);
-      for (const path of ["/atlas/VectorTileServer?f=json","/styles/background.json","/styles/reference.json"]) {
+      for (const path of [cachePath+"?f=json","/styles/background.json",referencePath]) {
         assert.equal(requests.filter(url => url === path).length,1,path);
       }
       // A Leaflet zoom of 8 uses level 7 in this 512-pixel Esri cache.
@@ -240,7 +243,7 @@ for (const scenario of ["offscreen polygon", "bounded source"]) {
   test("a blank viewport reports missing vector tiles (" + scenario + ")", async () => {
     const page = await browser.newPage({viewport:{width:1200,height:800}});
     try {
-      const offscreen = "/atlas/VectorTileServer/tile/8/106/149.pbf";
+      const offscreen = cachePath+"/tile/8/106/149.pbf";
       const bounded = scenario === "bounded source";
       const requests = await openVectorViewer(page, bounded
         ? {bounds:[30.49,30.49,30.51,30.51],unavailableTiles:() => true}
@@ -255,6 +258,30 @@ for (const scenario of ["offscreen polygon", "bounded source"]) {
     }
   });
 }
+
+test("a state-plane tile cache reports its unsupported coordinate system before fetching tiles", async () => {
+  const page = await browser.newPage();
+  try {
+    const requests = await openVectorViewer(page, {wkid:2926});
+    assert.match(await page.getByRole("alert").innerText(), /tile coordinate system/);
+    assert(!requests.some(path => path.endsWith(".pbf")));
+    await page.locator('path[data-object-id="7"]').waitFor({state:"attached"});
+  } finally {
+    await page.close();
+  }
+});
+
+test("a style-only reference with a different tile template cannot paint", async () => {
+  const page = await browser.newPage();
+  try {
+    const requests = await openVectorViewer(page, {alternateTemplate:true});
+    assert.match(await page.getByRole("alert").innerText(), /Could not display the referenced basemap/);
+    assert.deepEqual(await paintedCenter(page,18), [255,0,0]);
+    assert(!requests.some(path => path.includes("/archive/")));
+  } finally {
+    await page.close();
+  }
+});
 
 test("an unavailable reference style is visible to the reviewer",async () => {
   const page = await browser.newPage();

@@ -31,8 +31,8 @@ async function measurePaint(page, images, boxes) {
   }, {images, boxes});
 }
 
-async function checkPaintedMarker(page, marker, paintSource = marker) {
-  const capture = async () => (await marker.screenshot({ animations: "disabled" })).toString("base64");
+async function visiblePaintFraction(page, region, paintSource) {
+  const capture = async () => (await region.screenshot({ animations: "disabled", scale: "css" })).toString("base64");
   const shown = await capture();
   const restore = await paintSource.evaluateHandle(element => {
     const hadStyle = element.hasAttribute("style");
@@ -54,6 +54,11 @@ async function checkPaintedMarker(page, marker, paintSource = marker) {
   }
   const restored = await capture();
   const [fraction] = await measurePaint(page, [shown, hidden, restored]);
+  return fraction;
+}
+
+async function checkPaintedMarker(page, marker, paintSource = marker) {
+  const fraction = await visiblePaintFraction(page, marker, paintSource);
   assert(fraction >= 0.15, "The layer must visibly paint the sampled marker");
 }
 
@@ -118,4 +123,4 @@ async function checkPaintedMarkers(page, paths, visibleIndices, observe = () => 
   }
 }
 
-module.exports = { checkPaintedMarker, checkPaintedMarkers };
+module.exports = { checkPaintedMarker, checkPaintedMarkers, visiblePaintFraction };

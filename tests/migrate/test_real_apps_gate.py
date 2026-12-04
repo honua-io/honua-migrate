@@ -528,6 +528,11 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
         (("comparison", "status"), "different"),
         (("targetPagedIdsMatch",), None),
         (("browserChecks", "honua-native", "devices", "mobile", "paintedMarkers"), 2),
+        (("browserChecks", "honua-native", "devices", "mobile", "cityCreditVisible"), False),
+        (("browserChecks", "honua-native", "devices", "mobile", "basemapStylesMatched"), False),
+        (("browserChecks", "honua-native", "devices", "desktop", "basemapPaint"), {}),
+        (("browserChecks", "honua-native", "devices", "mobile", "basemapPaint", "tile-pane"), True),
+        (("browserChecks", "honua-native", "devices", "mobile", "basemapPaint", "basemap-reference-pane"), 0),
         (("verificationStages", "browser"), "unverified"),
         (("browserChecks", "baseline", "devices", "mobile", "overlayCounts"), []),
         (("browserChecks", "honua-native", "devices", "mobile", "verifiedQueries"), 0),
@@ -592,7 +597,14 @@ def garden_report():
             phase: {
                 "stage": "passed",
                 "devices": {
-                    device: {"overlayCounts": [2, 1], "verifiedQueries": reads, "paintedMarkers": 3}
+                    device: {
+                        "overlayCounts": [2, 1],
+                        "verifiedQueries": reads,
+                        "paintedMarkers": 3,
+                        "basemapPaint": {"tile-pane": 0.6, "basemap-reference-pane": 0.02},
+                        "basemapStylesMatched": True,
+                        "cityCreditVisible": True,
+                    }
                     for device in ("desktop", "mobile")
                 },
             }

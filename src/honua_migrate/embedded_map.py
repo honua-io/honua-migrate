@@ -262,6 +262,8 @@ def viewer_basemap_layers(document):
             return None
         layer = {}
         for key, suffix in endpoints.items():
+            if vector and key == "url" and key not in entry:
+                continue  # The style may declare its own VectorTileServer.
             if not isinstance(entry.get(key), str):
                 return None
             try:
