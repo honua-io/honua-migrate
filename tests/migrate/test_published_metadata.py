@@ -958,6 +958,104 @@ def test_service_edits_need_a_reviewed_dedicated_binding_and_public_readback(
     )
 
 
+@pytest.mark.parametrize(
+    "supports, reviewed, public_readback",
+    [
+        (True, True, True),
+        (True, True, False),
+        (False, True, False),
+        (True, False, False),
+    ],
+)
+@responses.activate
+def test_service_view_requires_support_review_and_independent_public_readback(
+    monkeypatch, supports, reviewed, public_readback
+):
+    target = "https://honua.example"
+    path = target + "/api/v1/admin/services/roads/discovery"
+    discovery = {
+        "etag": "original",
+        "title": "Roads",
+        "description": "Keep this",
+        "keywords": [],
+        "supportsGeoServicesExtents": supports,
+        "affectedPublications": [
+            {
+                "serviceName": "roads",
+                "identifier": "7",
+                "layerIndex": 7,
+                "isFeatureServerLayer": True,
+                "previewStorageLayerId": 19,
+            }
+        ],
+    }
+    responses.get(path, json={"data": discovery})
+    responses.put(path, json={"data": {}})
+    initial = dict(
+        xmin=0,
+        ymin=1,
+        xmax=2,
+        ymax=3,
+        spatialReference={"wkid": 102100, "latestWkid": 3857},
+    )
+    full = dict(xmin=-10, ymin=-11, xmax=20, ymax=21, spatialReference={"wkid": 4326})
+    source_view = {"initialExtent": initial, "fullExtent": full}
+
+    def read(url, *args, **kwargs):
+        written = any(call.request.method == "PUT" for call in responses.calls)
+        view = source_view if url == LAYER or (written and public_readback) else {}
+        return {"layers": [{"id": 7}], **view}, {"id": 7, "name": "Roads"}
+
+    monkeypatch.setattr(published_metadata, "published_layer", read)
+    monkeypatch.setenv("HONUA_API_KEY", "destination-only")
+    _, gaps = published_metadata.review_publications(
+        {LAYER: {"serviceId": "roads", "layerId": 7}},
+        target,
+        apply=True,
+        service_properties=tuple(source_view) if reviewed else (),
+    )
+    writes = [
+        json.loads(call.request.body)
+        for call in responses.calls
+        if call.request.method == "PUT"
+    ]
+    assert writes == (
+        [
+            {
+                "etag": "original",
+                "title": "Roads",
+                "description": "Keep this",
+                "keywords": [],
+                "geoServicesInitialExtent": initial,
+                "geoServicesFullExtent": full,
+            }
+        ]
+        if supports and reviewed
+        else []
+    )
+    assert gaps == (
+        [] if public_readback else ["service.fullExtent", "service.initialExtent"]
+    )
+
+
+@responses.activate
+def test_reviewed_null_extent_clears_only_the_named_declaration():
+    target = "https://honua.example"
+    path = "/api/v1/admin/services/roads/discovery"
+    client = published_metadata.GeoServicesClient(target, api_key="test")
+    responses.put(target + path, json={"data": {}})
+    discovery = {"etag": "v1", "keywords": [], "supportsGeoServicesExtents": True}
+    try:
+        assert published_metadata.apply_service_metadata(
+            client, path, discovery, {"initialExtent": None}
+        )
+        body = json.loads(responses.calls[0].request.body)
+        assert body["geoServicesInitialExtent"] is None
+        assert "geoServicesFullExtent" not in body
+    finally:
+        client.session.close()
+
+
 def test_xml_readback_accepts_equivalent_serialization_and_detects_edits():
     def record(xml):
         return {"service": {"authoredMetadata": xml}, "layer": {}}

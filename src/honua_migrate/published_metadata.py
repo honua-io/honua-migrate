@@ -451,7 +451,7 @@ def metadata_gaps(source: dict, target: dict) -> list[str]:
 STYLE_PROPERTIES = ("drawingInfo", "popupInfo", "fields", "copyrightText")
 DISPLAY_PROPERTIES = ("displayField", "minScale", "maxScale", "defaultVisibility")
 AUTHORABLE = (*STYLE_PROPERTIES, *DISPLAY_PROPERTIES)
-SERVICE_AUTHORABLE = ("serviceDescription",)
+SERVICE_AUTHORABLE = ("serviceDescription", "initialExtent", "fullExtent")
 
 
 def field_updates(client, path, fields):
@@ -539,9 +539,26 @@ def publication_storage_id(
     return None
 
 
-def apply_service_description(client, path, discovery, value) -> bool:
+def apply_service_metadata(client, path, discovery, changes) -> bool:
+    extents = {
+        key: changes[name]
+        for name, key in (
+            ("initialExtent", "geoServicesInitialExtent"),
+            ("fullExtent", "geoServicesFullExtent"),
+        )
+        if discovery.get("supportsGeoServicesExtents") is True
+        and name in changes
+        and (changes[name] is None or isinstance(changes[name], dict))
+    }
+    write_description = isinstance(changes.get("serviceDescription"), str)
+    description = (
+        changes["serviceDescription"]
+        if write_description
+        else discovery.get("description")
+    )
     if (
-        not isinstance(value, str)
+        not (extents or write_description)
+        or (description is not None and not isinstance(description, str))
         or not isinstance(discovery.get("etag"), str)
         or not discovery["etag"]
         or not isinstance(discovery.get("keywords"), list)
@@ -557,7 +574,8 @@ def apply_service_description(client, path, discovery, value) -> bool:
                 "etag": discovery["etag"],
                 "title": discovery.get("title"),
                 "keywords": discovery["keywords"],
-                "description": value,
+                "description": description,
+                **extents,
             },
         )
     except MigrationError:
@@ -716,16 +734,22 @@ def review_publications(
             layer_writes = [
                 f"layer.{name}" for name in properties if f"layer.{name}" in gaps_before
             ]
-            write_description = (
-                "serviceDescription" in service_properties
-                and "service.serviceDescription" in gaps_before
+            service_writes = {
+                name: source["service"][name]
+                for name in service_properties
+                if name in SERVICE_AUTHORABLE
+                and name in source["service"]
+                and f"service.{name}" in gaps_before
                 and service_counts[binding["serviceId"]] == 1
-            )
+                and (
+                    name == "serviceDescription" or source["service"]["layerMembership"]
+                )
+            }
             if (
                 apply
                 and key
                 and published["service"]["layerMembership"]
-                and (layer_writes or write_description)
+                and (layer_writes or service_writes)
             ):
                 single_public_layer = (
                     sum(
@@ -743,7 +767,7 @@ def review_publications(
                     service, layer_id = binding["serviceId"], binding["layerId"]
                     service_write_attempted = False
                     if (
-                        write_description
+                        service_writes
                         and single_public_layer
                         and publication_storage_id(
                             discovery,
@@ -754,11 +778,8 @@ def review_publications(
                         )
                         is not None
                     ):
-                        service_write_attempted = apply_service_description(
-                            client,
-                            discovery_path,
-                            discovery,
-                            source["service"]["serviceDescription"],
+                        service_write_attempted = apply_service_metadata(
+                            client, discovery_path, discovery, service_writes
                         )
                     storage = None
                     if layer_writes:
