@@ -1025,6 +1025,32 @@ def test_saved_map_viewer_uses_authored_view_and_a_single_profiled_layer(monkeyp
         assert spec["fields"] == [["name", "Site name"]] and spec["visible"]
     assert not checkout.exists()
 
+    layer["showLabels"] = True
+    label = {
+        "labelExpressionInfo": {"expression": '$feature["name"]'}, "labelExpression": "[old_name]",
+        "labelPlacement": "esriServerPointLabelPlacementAboveCenter", "minScale": 110000,
+        "symbol": {"type": "esriTS", "font": {"family": "Sans", "size": 11, "weight": "bold"},
+                   "color": [20, 35, 120, 255], "haloColor": [255, 255, 255, 255], "haloSize": 1},
+    }
+    leaf["drawingInfo"]["labelingInfo"] = [label]
+    with app_source.resolved_app(url, None) as (app, source):
+        app_plan.create_plan(app, TARGET, "honua-native", source, None)
+        checkout = app_plan.local_checkout(app, source)
+        html = (checkout / "index.html").read_text()
+        spec, = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])["layers"]
+        assert spec["label"]["field"] == "name" and spec["label"]["minScale"] == 110000
+        assert spec["label"]["offset"] == [0, 0] and spec["label"]["haloSize"] == 1
+    label["labelExpressionInfo"]["expression"] = 'Upper($feature.name)'
+    with app_source.resolved_app(url, None) as (app, source):
+        app_plan.create_plan(app, TARGET, "honua-native", source, None)
+        assert app_plan.local_checkout(app, source) is None
+    layer["showLabels"] = False
+    with app_source.resolved_app(url, None) as (app, source):
+        app_plan.create_plan(app, TARGET, "honua-native", source, None)
+        checkout = app_plan.local_checkout(app, source)
+        assert '"label":' not in (checkout / "index.html").read_text()
+    del layer["showLabels"], leaf["drawingInfo"]["labelingInfo"]
+
     popup = layer["popupInfo"]
     popup["description"] = "Legacy text"
     popup["popupElements"] = [

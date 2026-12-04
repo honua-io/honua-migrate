@@ -60,6 +60,11 @@ before(async () => {
   const scaleConfig = {...config, extent:[10,60,20,80], openingScale:2000000};
   const scaled = convertEmbeddedMap(source.replace(JSON.stringify(config),JSON.stringify(scaleConfig)), "http://127.0.0.1", bindings);
   await writeFile(join(root,"scale.html"),scaled.html);
+  const label = {field:"Name",family:"sans-serif",size:12,weight:"bold",color:[25,46,77,255],
+    haloColor:[255,255,255,255],haloSize:1,offset:[0,0],minScale:300000,maxScale:100000};
+  const labelConfig = {...config,openingScale:200000,layers:[{...layer,label}]};
+  const labeled = convertEmbeddedMap(source.replace(JSON.stringify(config),JSON.stringify(labelConfig)), "http://127.0.0.1", bindings);
+  await writeFile(join(root,"labels.html"),labeled.html);
   const tileUrl = name => "https://tiles.example.test/" + name + "/MapServer";
   const tiledConfig = {...config, basemapLayers: [
     {url: tileUrl("regional"), maxScale: 4700000},
@@ -93,7 +98,7 @@ before(async () => {
   await build({
     root, configFile: false, logLevel: "error",
     resolve: { alias: {leaflet, "@honua/sdk/grpc-web": sdk} },
-    build: {target: "esnext", rollupOptions: {input: ["index.html", "tiled.html", "unsupported.html", "roundtrip.html", "vector.html", "popup.html", "scale.html"].map(name => join(root, name))}},
+    build: {target: "esnext", rollupOptions: {input: ["index.html", "tiled.html", "unsupported.html", "roundtrip.html", "vector.html", "popup.html", "scale.html", "labels.html"].map(name => join(root, name))}},
   });
   server = await preview({root, configFile: false, logLevel: "error", preview: {host: "127.0.0.1", port: 0}});
   url = "http://127.0.0.1:" + server.httpServer.address().port;
@@ -255,6 +260,40 @@ async function openVectorViewer(page, {brokenReference = false, alternateTemplat
 }
 
 for (const [profile,options] of [["desktop",{viewport:{width:1200,height:800}}],["touch",devices["Pixel 7"]]]) {
+  test("point labels follow authored scale and layer visibility on " + profile, async () => {
+    const page = await browser.newPage(options);
+    try {
+      await syntheticTileServices(page,{path:"/labels.html",readFeatures:() => ({objectIdFieldName:"OID",
+        features:[{attributes:{OID:7,NAME:"<b>Field site</b>"},geometry:{x:30.5,y:30.5}},
+          {attributes:{OID:8,NAME:null},geometry:{x:30.51,y:30.52}}]})});
+      const label = page.locator(".honua-point-label");
+      const marker = page.locator('path[data-object-id="7"]');
+      await label.waitFor();
+      assert.equal(await label.textContent(),"<b>Field site</b>");
+      assert.equal(await label.locator("b").count(),0);
+      const style = await label.locator("span").evaluate(el => {
+        const css = getComputedStyle(el);
+        return [css.color,css.fontSize,css.fontWeight];
+      });
+      assert.deepEqual(style,["rgb(25, 46, 77)","16px","700"]);
+      const box = await label.boundingBox(), point = await marker.boundingBox();
+      assert(box.y + box.height <= point.y + 2);
+      assert(Math.abs(box.x + box.width / 2 - point.x - point.width / 2) < 2);
+      for (const zoom of [9,14,12]) {
+        await page.evaluate(zoom => window.qualificationMap.setZoom(zoom,{animate:false}),zoom);
+        await label.waitFor({state:zoom === 12 ? "visible" : "detached"});
+        assert.equal(await marker.count(),1);
+      }
+      await page.getByRole("button",{name:"Layers",exact:true}).click();
+      const checkbox = page.getByRole("checkbox");
+      await checkbox.uncheck();
+      await label.waitFor({state:"detached"});
+      await checkbox.check();
+      await label.waitFor();
+      assert.equal(await page.getByRole("alert").textContent(),"");
+    } finally { await page.close(); }
+  });
+
   test("saved scale opens at the projected midpoint and Home restores it on " + profile, async () => {
     const page = await browser.newPage(options);
     try {

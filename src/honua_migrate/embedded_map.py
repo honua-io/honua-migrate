@@ -42,6 +42,60 @@ def rgba(value):
     )
 
 
+def point_label(layer, drawing, fields):
+    """Read one above-center plain string label. Other authored behavior needs review."""
+    enabled = layer.get("showLabels")
+    classes = drawing.get("labelingInfo")
+    if "showLabels" in layer and type(enabled) is not bool:
+        raise ValueError
+    if enabled is False or not classes:
+        return {}
+    if enabled is not True or not fields or len(classes) != 1:
+        raise ValueError
+    label = classes[0]
+    if (set(label) - {"labelExpression", "labelExpressionInfo", "labelPlacement", "minScale",
+                      "maxScale", "repeatLabel", "symbol"}
+            or label.get("labelPlacement") != "esriServerPointLabelPlacementAboveCenter"):
+        raise ValueError
+    if "labelExpressionInfo" in label:
+        expression = label["labelExpressionInfo"]["expression"]
+        match = re.fullmatch(r"""\$feature(?:\.([A-Za-z_]\w*)|\["([A-Za-z_]\w*)"\]|\['([A-Za-z_]\w*)'\])""", expression)
+    else:
+        match = re.fullmatch(r"\[([A-Za-z_]\w*)\]", label["labelExpression"])
+    if not match:
+        raise ValueError
+    field = next(name for name in match.groups() if name)
+    if fields.get(field, {}).get("type") != "esriFieldTypeString":
+        raise ValueError
+    symbol = label["symbol"]
+    font = symbol["font"]
+    if (symbol.get("type") != "esriTS"
+            or set(symbol) - {"type", "font", "color", "haloColor", "haloSize", "angle",
+                              "xoffset", "yoffset", "verticalAlignment", "horizontalAlignment",
+                              "rotated", "kerning", "text"}
+            or any(symbol.get(k) for k in ("angle", "rotated", "text"))
+            or symbol.get("verticalAlignment", "baseline") != "baseline"
+            or symbol.get("horizontalAlignment", "center") != "center"
+            or symbol.get("kerning", True) is not True
+            or set(font) - {"family", "size", "weight", "style", "decoration"}
+            or font.get("style", "normal") != "normal" or font.get("decoration", "none") != "none"
+            or font.get("weight", "normal") not in ("normal", "bold")
+            or not re.fullmatch(r"[A-Za-z][ A-Za-z0-9-]{0,63}", font["family"])):
+        raise ValueError
+    scales = [label.get("minScale", 0), label.get("maxScale", 0)]
+    halo_size = symbol.get("haloSize", 0)
+    halo = symbol.get("haloColor", [0, 0, 0, 0])
+    offsets = [symbol.get("xoffset", 0), symbol.get("yoffset", 0)]
+    if (not all(type(v) in (int, float) and math.isfinite(v) for v in [*scales, *offsets, halo_size, font["size"]])
+            or min(*scales, halo_size) < 0 or font["size"] <= 0 or (scales[0] and scales[1] > scales[0])
+            or not rgba(symbol["color"]) or not rgba(halo)):
+        raise ValueError
+    return {"label": {"field": field, "family": font["family"], "size": font["size"],
+                      "weight": font.get("weight", "normal"), "color": symbol["color"],
+                      "haloSize": halo_size, "haloColor": halo, "offset": offsets,
+                      "minScale": scales[0], "maxScale": scales[1]}}
+
+
 def overlay(layer, field_schema=None):
     if not isinstance(layer, dict) or layer.get("layerType") != "ArcGISFeatureLayer":
         raise ValueError
@@ -91,6 +145,7 @@ def overlay(layer, field_schema=None):
         "visible": layer.get("visibility", True),
         "popup": popup["title"],
         **popup_content(popup, field_schema or {}),
+        **point_label(layer, drawing, field_schema),
         "size": symbol["size"],
         "fill": symbol["color"],
         "stroke": outline["color"],
@@ -298,7 +353,7 @@ def materialize_layer_viewer(url, source, item, data, leaf, root):
                 return None
             layer = data["operationalLayers"][0]
             if (
-                set(layer) - {"id", "layerType", "url", "title", "layerDefinition", "popupInfo", "visibility", "minScale", "maxScale", "opacity"}
+                set(layer) - {"id", "layerType", "url", "title", "layerDefinition", "popupInfo", "visibility", "minScale", "maxScale", "opacity", "showLabels"}
                 or layer["layerType"] != "ArcGISFeatureLayer"
                 or layer["url"].rstrip("/") != source
                 or layer.get("opacity", 1) != 1
@@ -324,8 +379,7 @@ def materialize_layer_viewer(url, source, item, data, leaf, root):
         drawing = definition.get("drawingInfo", leaf.get("drawingInfo"))
         renderer = drawing["renderer"]
         if (
-            drawing.get("labelingInfo")
-            or drawing.get("transparency")
+            drawing.get("transparency")
             or leaf.get("timeInfo")
             or renderer["type"] != "simple"
             or renderer.get("visualVariables")
@@ -335,6 +389,7 @@ def materialize_layer_viewer(url, source, item, data, leaf, root):
         if renderer["symbol"]["type"] == "esriPMS":
             # The source may only license the data. Never embed publisher artwork.
             drawing = {
+                **drawing,
                 "renderer": {
                     "type": "simple",
                     "symbol": {
@@ -388,6 +443,7 @@ def materialize_layer_viewer(url, source, item, data, leaf, root):
                 "url": source,
                 "title": layer.get("title") or leaf["name"],
                 "popupInfo": popup,
+                **({"showLabels": layer["showLabels"]} if "showLabels" in layer else {}),
                 "visibility": layer.get(
                     "visibility", definition.get("defaultVisibility", leaf.get("defaultVisibility", True))
                 ),
@@ -400,6 +456,9 @@ def materialize_layer_viewer(url, source, item, data, leaf, root):
         )
         # Raw gRPC values do not express subtype domains or the viewer's date formatting.
         referenced = {k for k, _ in spec["fields"]} | set(re.findall(r"\{([^{}]+)\}", popup["title"]))
+        if "label" in spec:
+            referenced.add(spec["label"]["field"])
+            holds.add("Check label placement where nearby point labels overlap in the source map.")
         if description_field:
             referenced.add(description_field)
         subtype_domains = {k for subtype in leaf.get("types") or [] for k in subtype.get("domains") or {}}

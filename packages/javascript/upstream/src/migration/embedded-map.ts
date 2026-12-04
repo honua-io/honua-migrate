@@ -132,6 +132,8 @@ body.observed #map,body.observed footer{grid-column:1;grid-row:2}
 body.observed footer{align-self:end;z-index:700;pointer-events:none}body.observed footer a{pointer-events:auto}
 body.observed #status{grid-row:3}
 .leaflet-popup-content th{text-align:left;padding-right:.7em}
+.leaflet-tooltip.honua-point-label{margin:0;border:0;background:transparent;box-shadow:none;padding:0;pointer-events:none;line-height:1}
+.honua-point-label::before{display:none}
 </style></head><body><aside id="controls"></aside><main id="map" aria-busy="true"></main><footer><span id="credit"></span></footer><div id="status" role="alert"></div>
 <script type="module">
 ${vectorBasemap ? vectorBasemapImports : ""}
@@ -275,8 +277,22 @@ function popup(title,spec,attrs) {
   } else article.append(popupTable(spec.fields,attrs));
   return article;
 }
+function addPointLabel(group,position,spec,radius,text) {
+  if (typeof text !== "string" || !text.length) return;
+  const rgba = ([r,g,b,a]) => "rgba("+[r,g,b,a/255].join(",")+")";
+  const span = document.createElement("span");
+  span.textContent = text;
+  Object.assign(span.style,{
+    fontFamily:spec.family+", sans-serif",fontSize:spec.size+"pt",fontWeight:spec.weight,color:rgba(spec.color),
+    webkitTextStroke:2*spec.haloSize+"pt "+rgba(spec.haloColor),paintOrder:"stroke fill",
+  });
+  const [dx,dy] = spec.offset;
+  L.tooltip({direction:"top",opacity:1,interactive:false,className:"honua-point-label",
+    offset:[dx*4/3,-radius-dy*4/3]}).setLatLng(position).setContent(span).addTo(group);
+}
 async function addOverlay(spec) {
   const group = L.layerGroup();
+  const labels = spec.label && L.layerGroup();
   let enabled = spec.visible;
   let layerZoom;
   if (spec.extent) {
@@ -295,9 +311,14 @@ async function addOverlay(spec) {
     if (layerZoom) layerZoom.hidden = !enabled;
     if (visible) group.addTo(map);
     else group.remove();
+    if (labels) {
+      if (visible && (!spec.label.minScale || scale <= spec.label.minScale) &&
+          (!spec.label.maxScale || scale >= spec.label.maxScale)) labels.addTo(map);
+      else labels.remove();
+    }
   }
   refreshVisibility();
-  if (spec.minScale || spec.maxScale) map.on("zoomend",refreshVisibility);
+  if (spec.minScale || spec.maxScale || labels) map.on("zoomend",refreshVisibility);
   if (config.legend) {
     const label = document.createElement("label");
     const input = document.createElement("input");
@@ -329,6 +350,7 @@ async function addOverlay(spec) {
         marker.getElement().dataset.objectId = String(id);
       });
       marker.bindPopup(() => popup(name,spec,attrs)).addTo(group);
+      if (labels) addPointLabel(labels,[y,x],spec.label,marker.getRadius(),attrs[spec.label.field.toLowerCase()]);
     }
     if (!page.exceededTransferLimit) break;
     if (!page.features.length) throw Error("Incomplete feature pagination");
