@@ -391,6 +391,32 @@ def test_gdal_snapshot_preserves_published_identity_and_fields(
 
 
 @responses.activate
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("Summary", "Surveyed roads"),
+        ("typekeywords", ["Service"]),
+        ("spatialreference", "WGS 84"),
+        ("accessinformation", "Survey team"),
+        ("licenseinfo", "Credit the survey team"),
+    ],
+)
+def test_service_item_info_readback_detects_dropped_publisher_fields(name, value):
+    source = ROOT + "/info"
+    target = "https://honua.example/rest/services/roads/FeatureServer/info"
+    item = {"title": "Roads", name: value}
+    responses.get(source + "/iteminfo", json={**item, "catalogpath": "/private/path"})
+    responses.get(target + "/iteminfo", json={"title": "Roads"})
+    baseline = {"service": published_metadata.authored(source, False, None)}
+    assert baseline == {"service": {"itemInfo": item}}
+    actual = {"service": published_metadata.authored(target, False, None)}
+    assert published_metadata.metadata_gaps(baseline, actual) == ["service.itemInfo"]
+    responses.replace(responses.GET, target + "/iteminfo", json=item)
+    actual = {"service": published_metadata.authored(target, False, None)}
+    assert published_metadata.metadata_gaps(baseline, actual) == []
+
+
+@responses.activate
 def test_declared_utf8_with_byte_order_mark_preserves_authored_xml():
     document = '<?xml version="1.0" encoding="utf-8"?>' + XML
     responses.get(LAYER + "/iteminfo", json=CARD)

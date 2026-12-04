@@ -104,6 +104,16 @@ title name summary snippet description tags accessInformation licenseInfo credit
 culture extent type typeKeywords spatialReference minScale maxScale
 """.split()
 
+# GeoServices iteminfo also publishes these spellings, distinct from portal item JSON.
+GEOSERVICES_ITEM_KEYS = (
+    *ITEM_KEYS,
+    "Summary",
+    "typekeywords",
+    "spatialreference",
+    "accessinformation",
+    "licenseinfo",
+)
+
 
 def authored(prefix: str, metadata_flag, headers) -> dict:
     result: dict[str, Any] = {}
@@ -135,7 +145,7 @@ def authored(prefix: str, metadata_flag, headers) -> dict:
                     continue
                 if kind != "iteminfo" or not isinstance(item, dict) or "error" in item:
                     raise ValueError
-                card = {k: item[k] for k in ITEM_KEYS if k in item}
+                card = {k: item[k] for k in GEOSERVICES_ITEM_KEYS if k in item}
                 if card:
                     result["itemInfo"] = card
             else:
