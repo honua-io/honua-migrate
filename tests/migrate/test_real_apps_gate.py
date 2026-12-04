@@ -43,8 +43,10 @@ def test_service_prerequisite_failure_avoids_publisher_requests(monkeypatch, tmp
         ("premature-end", "Paged target features differ"),
         ("non-boolean", "invalid continuation flag"),
         ("renamed-declaration", None),
-        ("renamed-everywhere", "Paged target features differ"),
-        ("last-page-case", "Paged target features differ"),
+        ("renamed-everywhere", "Paged target ID field name differs"),
+        ("case-and-missing-row", "Paged target features differ"),
+        ("case-and-duplicate", "Paged target features differ"),
+        ("last-page-case", "Paged target ID field name differs"),
         ("last-page-oid-declaration", "Paged target ID metadata differs"),
         ("last-page-oid-type", "Paged target ID metadata differs"),
         ("extra-oid", "Paged target ID metadata differs"),
@@ -78,8 +80,10 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
         offsets.append(offset)
         if offset and mutation == "repeat-page":
             offset = 0
-        records = ids[:-1] if mutation == "omit-last" else ids
+        records = ids[:-1] if mutation in {"omit-last", "case-and-missing-row"} else ids
         rows = records[offset : offset + size]
+        if offset and mutation == "case-and-duplicate":
+            rows[0] = records[offset - 1]
         more = offset + len(rows) < len(records)
         if mutation == "premature-end":
             more = False
@@ -87,7 +91,8 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
             more = "true"
         key = (
             "fid"
-            if mutation == "renamed-everywhere"
+            if mutation
+            in {"renamed-everywhere", "case-and-missing-row", "case-and-duplicate"}
             or (offset and mutation == "last-page-case")
             else "FID"
         )
@@ -133,10 +138,27 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
         with pytest.raises(municipal.QualificationBlocked, match=failure):
             verify()
         assert report.get("sourceIdProjectionVerified") is not True
+        if mutation in {
+            "renamed-everywhere",
+            "last-page-case",
+            "last-page-oid-declaration",
+            "last-page-display",
+            "missing-empty-display",
+        }:
+            assert offsets == [0, 3]
+            assert report["targetPagedIdsMatch"] is True
+        if mutation in {
+            "case-and-missing-row",
+            "case-and-duplicate",
+            "repeat-page",
+            "case-aliased-value",
+        }:
+            assert report["targetPagedIdsMatch"] is False
     else:
         verify()
         assert offsets == [0, 3]
         assert report["targetIdPages"] == 2
+        assert report["targetPagedIdsMatch"] is True
         assert report["sourceIdProjectionVerified"] is True
         assert report["targetIdFieldMatches"] is (mutation != "renamed-declaration")
     assert report["targetRecords"] == 5
@@ -158,6 +180,7 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
         (("targetIdPages",), 1),
         (("targetIdPages",), None),
         (("targetIdFieldMatches",), False),
+        (("targetPagedIdsMatch",), False),
         (("sourceIdProjectionVerified",), None),
         (("missingTargetIds",), False),
         (("targetRecords",), 3.0),

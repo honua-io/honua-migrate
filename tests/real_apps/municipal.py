@@ -115,6 +115,34 @@ def compare_download(case):
     return result, ids, oid
 
 
+def page_metadata_error(page, source_oid, source_display):
+    fields = page.get("fields")
+    if (
+        page.get("objectIdFieldName") != source_oid
+        or not isinstance(fields, list)
+        or [
+            (field.get("name"), field.get("type"))
+            for field in fields
+            if isinstance(field, dict)
+            and (
+                field.get("type") == "esriFieldTypeOID"
+                or (
+                    isinstance(field.get("name"), str)
+                    and field["name"].casefold() == source_oid.casefold()
+                )
+            )
+        ]
+        != [(source_oid, "esriFieldTypeOID")]
+    ):
+        return "Paged target ID metadata differs from the live source."
+    if (
+        isinstance(source_display, str)
+        and page.get("displayFieldName") != source_display
+    ):
+        return "Paged target display field differs from the live source."
+    return None
+
+
 def verify_target_ids(query, headers, expected, source_oid, source_display, report):
     params = {"f": "json", "where": "1=1"}
     report["sourceIdProjectionVerified"] = False
@@ -139,6 +167,8 @@ def verify_target_ids(query, headers, expected, source_oid, source_display, repo
     folded_oid = source_oid.casefold()
     offset = 0
     report["targetIdPages"] = 0
+    report["targetPagedIdsMatch"] = False
+    projection_error = None
     while True:
         page = read_json(
             query,
@@ -152,47 +182,30 @@ def verify_target_ids(query, headers, expected, source_oid, source_display, repo
                 "resultRecordCount": page_size,
             },
         )
-        fields = page.get("fields")
-        if (
-            page.get("objectIdFieldName") != source_oid
-            or not isinstance(fields, list)
-            or [
-                (field.get("name"), field.get("type"))
-                for field in fields
-                if isinstance(field, dict)
-                and (
-                    field.get("type") == "esriFieldTypeOID"
-                    or (
-                        isinstance(field.get("name"), str)
-                        and field["name"].casefold() == folded_oid
-                    )
-                )
-            ]
-            != [(source_oid, "esriFieldTypeOID")]
-        ):
-            raise QualificationBlocked(
-                "Paged target ID metadata differs from the live source."
-            )
-        if (
-            isinstance(source_display, str)
-            and page.get("displayFieldName") != source_display
-        ):
-            raise QualificationBlocked(
-                "Paged target display field differs from the live source."
-            )
+        projection_error = projection_error or page_metadata_error(
+            page, source_oid, source_display
+        )
         rows = page.get("features")
         if not isinstance(rows, list) or len(rows) > page_size:
             raise QualificationBlocked("Target feature page is invalid.")
         actual = []
         for row in rows:
             attributes = row.get("attributes") if isinstance(row, dict) else None
-            if not isinstance(attributes, dict) or [
-                key for key in attributes if key.casefold() == folded_oid
-            ] != [source_oid]:
+            matching_keys = (
+                [key for key in attributes if key.casefold() == folded_oid]
+                if isinstance(attributes, dict)
+                else []
+            )
+            if len(matching_keys) != 1:
                 raise QualificationBlocked(
                     "Paged target features differ from the live source."
                 )
-            actual.append(attributes[source_oid])
+            key = matching_keys[0]
+            if key != source_oid and projection_error is None:
+                projection_error = (
+                    "Paged target ID field name differs from the live source."
+                )
+            actual.append(attributes[key])
         end = offset + len(actual)
         if (
             any(type(i) is not int for i in actual)
@@ -213,6 +226,9 @@ def verify_target_ids(query, headers, expected, source_oid, source_display, repo
                 raise QualificationBlocked(
                     "Paged target features differ from the live source."
                 )
+            report["targetPagedIdsMatch"] = True
+            if projection_error:
+                raise QualificationBlocked(projection_error)
             report["sourceIdProjectionVerified"] = True
             break
         if not actual:
@@ -262,6 +278,7 @@ def municipal_qualified(report):
         and report.get("unexpectedTargetIds") == 0
         and report.get("targetIdFieldMatches") is True
         and report.get("sourceIdProjectionVerified") is True
+        and report.get("targetPagedIdsMatch", True) is True
         and report.get("targetIdPages", 0) >= min(2, source_count)
         and all(
             stages.get(step) == "passed"
