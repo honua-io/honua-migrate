@@ -48,7 +48,7 @@ The pinned Portland chart, Connecticut towns map and Philadelphia Wi-Fi finder b
 
 ## Run deployed municipal apps
 
-Give the runner a case name. It tries the public city page first and records the entry point that discovered the reviewed service. Cambridge, Philadelphia and Seattle require a disposable Honua deployment and the pinned .NET import helper `honua-migrate-import` on `PATH` for the service import. Raleigh requires GDAL with Parquet support for the catalog snapshot. Pass `--output` to save a content-free summary.
+Give the runner a case name. It tries the public app page first and records which entry point identified the reviewed service. Cambridge, Kentucky, Philadelphia and Seattle require a disposable Honua deployment and the pinned .NET import helper `honua-migrate-import` on `PATH` for the service import. Raleigh requires GDAL with Parquet support for the catalog snapshot. Pass `--output` to save a content-free summary.
 
 When the published field schema differs, the summary counts case changes in field names, missing or additional fields, ambiguous matches and differences in schema properties. The metadata verdict checks exact field names. Field names and values stay in scratch.
 
@@ -58,12 +58,15 @@ For published extents and coordinate systems, the summary identifies which stand
 
 ```sh
 python tests/real_apps/municipal.py cambridge-gardens --compose ../honua-server/docker-compose.yml
+python tests/real_apps/municipal.py kentucky-libraries --compose ../honua-server/docker-compose.yml
 python tests/real_apps/municipal.py philly-wifi --compose ../honua-server/docker-compose.yml
 python tests/real_apps/municipal.py seattle-p-patch --compose ../honua-server/docker-compose.yml
 python tests/real_apps/municipal.py raleigh-art
 ```
 
 Cambridge’s Map Viewer link identifies the Community Gardens layer. Compare the publisher download’s IDs with the service, check the imported bounds against a fresh extent query, and read back the explicitly empty display field. [City GIS dataset and reuse terms](https://www.cambridgema.gov/gis/gisdatadictionary/recreation/recreation_communitygardens) · [City GIS Map Viewer](https://cambridgegis.maps.arcgis.com/apps/mapviewer/index.html?layers=56333c503f3c401a99716ab045f74a63)
+
+Kentucky’s Libraries uses the same service checks. Its popup combines text and a field list. Browser qualification requires the generated app to reproduce both, along with the layer controls and opening map described in the candidate list above. [Published web map](https://www.arcgis.com/home/item.html?id=25955f3c24924155b6b3cc23af00bd21) · [Library service](https://www.arcgis.com/home/item.html?id=74a6e8a2b7b44ba2973a28ad51e9bdcb)
 
 Philadelphia’s Vue app specifies its Wi-Fi layer with a literal query URL. Try the public page first, then the pinned app source. Check the download IDs, the import and published field definitions. Report UI verification separately. [Public finder](https://www.phila.gov/wifi/) · [Pinned app source and license](https://github.com/CityOfPhiladelphia/wifi-finder/tree/eb8ff2add456d38e56b8d9878781acb748593d21) · [Wi-Fi dataset and terms](https://opendataphilly.org/datasets/free-wifi/)
 

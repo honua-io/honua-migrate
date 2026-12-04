@@ -34,6 +34,12 @@ CASES = {
         "layer": "https://services1.arcgis.com/WnzC35krSYGuYov4/arcgis/rest/services/Community_Gardens/FeatureServer/0",
         "download": "56333c503f3c401a99716ab045f74a63_0",
     },
+    "kentucky-libraries": {
+        "page": "https://www.arcgis.com/apps/mapviewer/index.html?webmap=25955f3c24924155b6b3cc23af00bd21",
+        "fallback": "https://www.arcgis.com/home/item.html?id=25955f3c24924155b6b3cc23af00bd21",
+        "layer": "https://services3.arcgis.com/ghsX9CKghMvyYjBU/arcgis/rest/services/Ky_Libraries/FeatureServer/0",
+        "download": "74a6e8a2b7b44ba2973a28ad51e9bdcb_0",
+    },
     "philly-wifi": {
         "page": "https://www.phila.gov/wifi/",
         "fallback": (
