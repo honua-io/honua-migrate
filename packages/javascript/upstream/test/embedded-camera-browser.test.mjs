@@ -15,6 +15,7 @@ const cachePath = "/tiles/synthetic/arcgis/rest/services/atlas/VectorTileServer"
 const vectorCache = "https://tiles.arcgis.com" + cachePath;
 const referencePath = "/sharing/rest/content/items/" + "1".repeat(32) + "/resources/styles/reference.json";
 const layerTitle = "Neighborhood survey sites and public observation stations";
+const roundTripExtent = [30.48839,30.49871,30.52873,30.51713];
 before(async () => {
   root = await mkdtemp(join(tmpdir(), "honua-camera-"));
   const layer = {
@@ -57,6 +58,9 @@ before(async () => {
   const unsupported = convertEmbeddedMap(source.replace(JSON.stringify(config),
     JSON.stringify({...config, unsupportedBasemap: true})), "http://127.0.0.1", bindings);
   await writeFile(join(root, "unsupported.html"), unsupported.html);
+  const roundTrip = convertEmbeddedMap(source.replace(JSON.stringify(config),
+    JSON.stringify({...config, extent:roundTripExtent, unsupportedBasemap:true})), "http://127.0.0.1", bindings);
+  await writeFile(join(root, "roundtrip.html"), roundTrip.html);
   const service = vectorCache;
   const vectorConfig = {...config, basemapLayers: [
     {url: service, styleUrl: "https://tiles.example.test/styles/background.json"},
@@ -74,7 +78,7 @@ before(async () => {
   await build({
     root, configFile: false, logLevel: "error",
     resolve: { alias: {leaflet, "@honua/sdk/grpc-web": sdk} },
-    build: {target: "esnext", rollupOptions: {input: ["index.html", "tiled.html", "unsupported.html", "vector.html"].map(name => join(root, name))}},
+    build: {target: "esnext", rollupOptions: {input: ["index.html", "tiled.html", "unsupported.html", "roundtrip.html", "vector.html"].map(name => join(root, name))}},
   });
   server = await preview({root, configFile: false, logLevel: "error", preview: {host: "127.0.0.1", port: 0}});
   url = "http://127.0.0.1:" + server.httpServer.address().port;
@@ -162,6 +166,25 @@ test("marker diagnostics distinguish a panned map from displaced geometry", asyn
     await assert.rejects(verify, /projected publisher coordinates/);
     assert(result.cameraCenterErrorPixels <= 2);
     assert(result.markerErrorAtActualCameraPixels >= 8);
+  } finally { await page.close(); }
+});
+
+test("map controls keep projected points aligned through a multi-level zoom round trip", async () => {
+  const page = await browser.newPage({viewport:{width:1200,height:800}});
+  try {
+    const points = {"7":[30.51,30.51], "8":[30.87,30.59]};
+    await observeLeafletMap(page);
+    await page.exposeFunction("readSyntheticPage", () => ({objectIdFieldName:"OID",
+      features:Object.entries(points).map(([id,[x,y]]) => ({attributes:{OID:Number(id), NAME:"Site"}, geometry:{x,y}}))}));
+    await page.goto(url + "/roundtrip.html");
+    await page.locator('#map[aria-busy="false"]').waitFor();
+    const views = new Map();
+    assert.equal(await checkGardenMarkers(page, roundTripExtent, [points], button => button.click(),
+      view => views.set(view.phase, view), {labels:[layerTitle]}), 2);
+    assert.equal(views.get("opening").inView, 1);
+    assert.equal(views.get("zoomOut").inView, 2);
+    assert(views.get("opening").zoom - views.get("zoomOut").zoom >= 3);
+    assert.equal(views.get("restored").zoom, views.get("opening").zoom);
   } finally { await page.close(); }
 });
 

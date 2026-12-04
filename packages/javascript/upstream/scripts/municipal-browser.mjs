@@ -340,7 +340,7 @@ export async function checkGardenMarkers(page, extent, points, activate, observe
     // Leaflet updates SVG clipping bounds on the frame after the animation.
     await renderFrames();
   }
-  async function checkLevel(level) {
+  async function checkLevel(level, phase) {
     const observed = await page.evaluate(() => {
       const map = window.qualificationMap;
       if (!map) return null;
@@ -383,7 +383,7 @@ export async function checkGardenMarkers(page, extent, points, activate, observe
       }
       visible.push(rect.index);
     }
-    const view = {initialZoom:initial, zoom:level, inView:visible.length, empty, displaced,
+    const view = {phase, initialZoom:initial, zoom:level, inView:visible.length, empty, displaced,
       maxHorizontalPixels:Math.ceil(maxHorizontal), maxVerticalPixels:Math.ceil(maxVertical)};
     if (observed) {
       view.actualZoom = observed.zoom;
@@ -397,14 +397,14 @@ export async function checkGardenMarkers(page, extent, points, activate, observe
     return allInside;
   }
   let level = initial;
-  while (!await checkLevel(level)) {
+  while (!await checkLevel(level, level === initial ? "opening" : "zoomOut")) {
     assert(level > 0, "Cannot bring all publisher points inside the map");
     await zoom("out");
     level--;
   }
   if (level < initial) {
     for (; level < initial; level++) await zoom("in");
-    await checkLevel(initial);
+    await checkLevel(initial, "restored");
   }
   return expected.length;
 }
