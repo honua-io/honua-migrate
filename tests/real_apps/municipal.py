@@ -115,7 +115,7 @@ def compare_download(case):
     return result, ids, oid
 
 
-def verify_target_ids(query, headers, expected, source_oid, report):
+def verify_target_ids(query, headers, expected, source_oid, source_display, report):
     params = {"f": "json", "where": "1=1"}
     report["sourceIdProjectionVerified"] = False
     count = read_json(
@@ -136,6 +136,7 @@ def verify_target_ids(query, headers, expected, source_oid, report):
     # Even small city layers must exercise the same offset boundary as a client.
     page_size = min(32, max(1, (count + 1) // 2))
     ordered = sorted(expected)
+    folded_oid = source_oid.casefold()
     offset = 0
     report["targetIdPages"] = 0
     while True:
@@ -151,15 +152,47 @@ def verify_target_ids(query, headers, expected, source_oid, report):
                 "resultRecordCount": page_size,
             },
         )
+        fields = page.get("fields")
+        if (
+            page.get("objectIdFieldName") != source_oid
+            or not isinstance(fields, list)
+            or [
+                (field.get("name"), field.get("type"))
+                for field in fields
+                if isinstance(field, dict)
+                and (
+                    field.get("type") == "esriFieldTypeOID"
+                    or (
+                        isinstance(field.get("name"), str)
+                        and field["name"].casefold() == folded_oid
+                    )
+                )
+            ]
+            != [(source_oid, "esriFieldTypeOID")]
+        ):
+            raise QualificationBlocked(
+                "Paged target ID metadata differs from the live source."
+            )
+        if (
+            isinstance(source_display, str)
+            and page.get("displayFieldName") != source_display
+        ):
+            raise QualificationBlocked(
+                "Paged target display field differs from the live source."
+            )
         rows = page.get("features")
         if not isinstance(rows, list) or len(rows) > page_size:
             raise QualificationBlocked("Target feature page is invalid.")
-        actual = [
-            row["attributes"].get(source_oid)
-            if isinstance(row, dict) and isinstance(row.get("attributes"), dict)
-            else None
-            for row in rows
-        ]
+        actual = []
+        for row in rows:
+            attributes = row.get("attributes") if isinstance(row, dict) else None
+            if not isinstance(attributes, dict) or [
+                key for key in attributes if key.casefold() == folded_oid
+            ] != [source_oid]:
+                raise QualificationBlocked(
+                    "Paged target features differ from the live source."
+                )
+            actual.append(attributes[source_oid])
         end = offset + len(actual)
         if (
             any(type(i) is not int for i in actual)
@@ -453,6 +486,7 @@ def run(args, out, report):
             {"X-API-Key": os.environ["HONUA_API_KEY"]},
             source_ids,
             source_oid,
+            layer.get("layer", {}).get("displayField"),
             report,
         )
         if garden and report["nativeBrowser"] != "passed":

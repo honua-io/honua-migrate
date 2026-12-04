@@ -45,6 +45,14 @@ def test_service_prerequisite_failure_avoids_publisher_requests(monkeypatch, tmp
         ("renamed-declaration", None),
         ("renamed-everywhere", "Paged target features differ"),
         ("last-page-case", "Paged target features differ"),
+        ("last-page-oid-declaration", "Paged target ID metadata differs"),
+        ("last-page-oid-type", "Paged target ID metadata differs"),
+        ("extra-oid", "Paged target ID metadata differs"),
+        ("conflicting-oid-type", "Paged target ID metadata differs"),
+        ("case-aliased-oid-type", "Paged target ID metadata differs"),
+        ("case-aliased-value", "Paged target features differ"),
+        ("last-page-display", "Paged target display field differs"),
+        ("missing-empty-display", "Paged target display field differs"),
     ],
 )
 def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, failure):
@@ -83,10 +91,30 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
             or (offset and mutation == "last-page-case")
             else "FID"
         )
-        return {
+        schema = [{"name": "FID", "type": "esriFieldTypeOID"}]
+        if offset and mutation == "last-page-oid-type":
+            schema[0]["type"] = "esriFieldTypeInteger"
+        if mutation == "extra-oid":
+            schema.append({"name": "fid", "type": "esriFieldTypeOID"})
+        if offset and mutation in {"conflicting-oid-type", "case-aliased-oid-type"}:
+            other = "FID" if mutation == "conflicting-oid-type" else "fid"
+            schema.append({"name": other, "type": "esriFieldTypeInteger"})
+        page = {
+            "objectIdFieldName": "fid"
+            if offset and mutation == "last-page-oid-declaration"
+            else "FID",
+            "fields": schema,
+            "displayFieldName": "fid"
+            if offset and mutation == "last-page-display"
+            else "FID",
             "features": [{"attributes": {key: value}} for value in rows],
             "exceededTransferLimit": more,
         }
+        if mutation == "missing-empty-display":
+            page.pop("displayFieldName")
+        if offset and mutation == "case-aliased-value":
+            page["features"][-1]["attributes"]["fid"] = -1
+        return page
 
     monkeypatch.setattr(municipal, "read_json", query)
     report = {}
@@ -97,6 +125,7 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
             {"X-API-Key": "synthetic"},
             set(expected),
             "FID",
+            "" if mutation == "missing-empty-display" else "FID",
             report,
         )
 
