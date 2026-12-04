@@ -3,6 +3,8 @@
 import json
 import runpy
 import subprocess
+import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -33,6 +35,181 @@ def test_service_prerequisite_failure_avoids_publisher_requests(monkeypatch, tmp
     assert report["stage"] == "prerequisites" and report["applyAttempts"] == 0
 
 
+@pytest.mark.parametrize("receipt", ["complete", "missing", "malformed"])
+def test_municipal_records_metered_apply_on_browser_setup_failure(
+    monkeypatch, tmp_path, receipt
+):
+    sample = "seattle-p-patch"
+    layer = municipal.CASES[sample]["layer"]
+    plan = {"actions": [{"kind": "layer", "source": layer, "holds": []}]}
+    model = dict(
+        invocations=1, completedTurns=1, inputTokens=27, cachedInputTokens=8, outputTokens=5
+    )
+    metrics = json.dumps({"model": model, "timingsSeconds": {"repair": 1.5}})
+
+    def discover(cmd):
+        dest = cmd[cmd.index("--output") + 1]
+        dest.mkdir()
+        (dest / "plan.json").write_text(json.dumps(plan))
+        return SimpleNamespace(returncode=0)
+
+    real_popen = subprocess.Popen
+
+    def apply(cmd, *, env):
+        dest = cmd[cmd.index("--output") + 1]
+        dest.mkdir()
+        (dest / "app-published-metadata.json").write_text(
+            json.dumps({"layers": {layer: {"binding": {}}}})
+        )
+        script = """
+from pathlib import Path
+import sys
+if sys.argv[1] != "missing":
+    Path("app-metrics.json").write_text(sys.argv[2])
+Path("app.patch").touch()
+"""
+        payload = metrics if receipt == "complete" else "{"
+        return real_popen([sys.executable, "-c", script, receipt, payload], cwd=dest)
+
+    def fail_reads(*args):
+        raise municipal.QualificationBlocked("Browser setup failed.")
+
+    monkeypatch.setattr(municipal.sdk_import, "executable", lambda: "test-helper")
+    monkeypatch.setattr(municipal, "compare_download", lambda _: ({}, {1, 3}, "OID"))
+    monkeypatch.setattr(
+        municipal, "disposable_server", lambda *args: nullcontext("test")
+    )
+    monkeypatch.setattr(municipal, "engine_env", lambda _: {})
+    monkeypatch.setattr(municipal, "enable_test_reads", fail_reads)
+    monkeypatch.setattr(subprocess, "run", discover)
+    monkeypatch.setattr(subprocess, "Popen", apply)
+    report = {"timingsSeconds": {}}
+    args = SimpleNamespace(sample=sample, mode="honua-native", port=18880, compose=None)
+    with pytest.raises(municipal.QualificationBlocked, match="Browser setup failed"):
+        municipal.run(args, tmp_path, report)
+    assert report["applyAttempts"] == 1
+    assert report["firstPass"] is False
+    assert report["timingsSeconds"]["migration"] > 0
+    assert report["model"] == (model if receipt == "complete" else None)
+    if receipt == "complete":
+        assert report["migrationTimingsSeconds"] == {"repair": 1.5}
+
+
+@pytest.mark.parametrize(
+    "exported_id", [1, True, 1.0], ids=["integer", "boolean", "float"]
+)
+@responses.activate
+def test_download_id_comparison_requires_integer_identity(monkeypatch, exported_id):
+    case = {
+        "layer": "https://data.example/0",
+        "file_url": "https://data.example/sites.geojson",
+    }
+    monkeypatch.setattr(
+        municipal,
+        "read_json",
+        lambda *args, **kwargs: {"objectIds": [1], "objectIdFieldName": "OID"},
+    )
+    feature = {"type": "Feature", "geometry": None, "properties": {"OID": exported_id}}
+    responses.get(
+        case["file_url"], json={"type": "FeatureCollection", "features": [feature]}
+    )
+    result, ids, oid = municipal.compare_download(case)
+    assert (ids, oid) == ({1}, "OID")
+    if type(exported_id) is int:
+        assert result["missingFromDownload"] == result["onlyInDownload"] == 0
+    else:
+        assert result == {
+            "sourceRecords": 1,
+            "downloadRecords": 1,
+            "downloadComparison": "invalidIds",
+        }
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "omitted", "duplicate", "wrong-crs", "boolean-id"]
+)
+@pytest.mark.parametrize("viewer_item", ["layers", "webmap"])
+def test_publisher_point_popup_pages(monkeypatch, fault, viewer_item):
+    item = "a" * 32
+    case = {
+        "page": f"https://portal.example/apps/mapviewer/?{viewer_item}={item}",
+        "layer": "https://data.example/0",
+    }
+    ids = {1, 3, 5, 7}
+    requests = []
+
+    def read(url, *, params):
+        if url.endswith(f"/items/{item}/data"):
+            popup = {"title": "{Name}", "description": "{Notes}"}
+            if viewer_item == "webmap":
+                return {"operationalLayers": [{"url": case["layer"], "popupInfo": popup, "minScale": 200000, "layerDefinition": {"minScale": 1}}]}
+            return {"layers": [{"id": 0, "popupInfo": popup}]}
+        if url == case["layer"]:
+            return {"name": "Sites", "extent": {}, "maxRecordCount": 3}
+        assert url == case["layer"] + "/query"
+        assert params["outFields"] == "OID,Name,Notes"
+        requested = [int(i) for i in params.get("objectIds", "1,3,5,7").split(",")]
+        requests.append(requested)
+        # A response can report a tighter transfer limit than the layer advertises.
+        keys = requested[:2]
+        if fault == "boolean-id" and 1 in keys:
+            keys[0] = True
+        if len(requests) == 2:
+            if fault == "omitted":
+                keys = keys[:-1]
+            if fault == "duplicate":
+                keys[-1] = keys[0]
+        return {
+            "spatialReference": {
+                "wkid": 3857 if fault == "wrong-crs" and len(requests) == 2 else 4326
+            },
+            "features": [
+                {
+                    "attributes": {"OID": i, "Name": f"Site {i}", "Notes": "Open"},
+                    "geometry": {"x": i, "y": 30},
+                }
+                for i in reversed(keys)
+            ],
+            "exceededTransferLimit": len(requested) > 2,
+        }
+
+    monkeypatch.setattr(municipal, "read_json", read)
+    if fault:
+        with pytest.raises(municipal.QualificationBlocked):
+            municipal.point_popup_inventory(case, "OID", ids)
+        return
+    result = municipal.point_popup_inventory(case, "OID", ids)
+    assert requests == [[1, 3, 5], [5, 7]]
+    assert set(result["pointRows"]) == ids
+    assert result["pointCamera"]["minScale"] == (200000 if viewer_item == "webmap" else 0)
+    for key, row in result["pointRows"].items():
+        assert row == {"title": f"Site {key}", "body": "Open", "xy": [key, 30]}
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [],
+        [{"url": "https://data.example/1"}],
+        [{"url": "https://data.example/0"}, {"url": "https://data.example/1"}],
+    ],
+)
+def test_saved_map_point_proof_requires_the_reviewed_layer(monkeypatch, entries):
+    item = "a" * 32
+    case = {
+        "page": "https://portal.example/apps/mapviewer/?webmap=" + item,
+        "layer": "https://data.example/0",
+    }
+
+    def read(url, *, params):
+        assert url.endswith(f"/items/{item}/data")
+        return {"operationalLayers": entries}
+
+    monkeypatch.setattr(municipal, "read_json", read)
+    with pytest.raises(municipal.QualificationBlocked, match="reviewed layer"):
+        municipal.point_popup_inventory(case, "OID", {1})
+
+
 @pytest.mark.parametrize(
     ("mutation", "failure"),
     [
@@ -55,14 +232,121 @@ def test_service_prerequisite_failure_avoids_publisher_requests(monkeypatch, tmp
         ("case-aliased-value", "Paged target features differ"),
         ("last-page-display", "Paged target display field differs"),
         ("missing-empty-display", "Paged target display field differs"),
+        ("extra-display", "Paged target display field differs"),
+        ("null-instead-of-omitted", "Paged target display field differs"),
+        ("different-named-display", "Paged target display field differs"),
+        ("invalid-display", "Paged target display field differs"),
+        ("both-omit-display", None),
+        ("publisher-changes-display", None),
+        ("publisher-changes-id", "The source feature page is unavailable or changed"),
+        (
+            "publisher-truncated-final",
+            "The source feature page is unavailable or changed",
+        ),
+        (
+            "publisher-truncated-first",
+            "The source feature page is unavailable or changed",
+        ),
+        ("publisher-skipped-id", "The source feature page is unavailable or changed"),
+        ("target-client-loses-row", "Paged target features differ"),
+        (
+            "publisher-client-loses-row",
+            "The source feature page is unavailable or changed",
+        ),
+        (
+            "publisher-signals-end-early",
+            "The source feature page is unavailable or changed",
+        ),
+        ("publisher-gained-row", "The source feature page is unavailable or changed"),
+        (
+            "publisher-grew-after-count",
+            "The source feature page is unavailable or changed",
+        ),
+        ("publisher-full-final-page", None),
+        (
+            "publisher-inventory-missed-row",
+            "The live source count differs from its ID inventory",
+        ),
+        ("publisher-endless", "The source feature page is unavailable or changed"),
+        ("publisher-empty-terminal", None),
+        ("publisher-caps-pages", None),
+        ("target-caps-pages", None),
     ],
 )
 def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, failure):
     expected = [10, 30, 50, 70, 90]
+    if mutation in {"publisher-grew-after-count", "publisher-full-final-page"}:
+        expected.append(100)
     ids = expected[:-1] + [91] if mutation == "replace-id" else expected
     offsets = []
+    source_offsets = []
+    target_projections = {}
+    source_projections = {}
 
-    def query(url, *, headers, params):
+    def query(url, *, params, headers=None):
+        if url == "https://publisher.example/query":
+            assert headers is None
+            if params.get("returnCountOnly") == "true":
+                return {
+                    "count": len(expected)
+                    + (mutation == "publisher-inventory-missed-row")
+                }
+            start, size = params["resultOffset"], params["resultRecordCount"]
+            source_offsets.append(start)
+            source_projections[start] = dict(params)
+            reference = {
+                "features": [
+                    {"attributes": {"FID": i}} for i in expected[start : start + size]
+                ]
+            }
+            if start == len(expected) and mutation == "publisher-grew-after-count":
+                reference["features"].append({"attributes": {"FID": 110}})
+            if mutation not in {
+                "both-omit-display",
+                "null-instead-of-omitted",
+                "extra-display",
+            }:
+                reference["displayFieldName"] = (
+                    "" if mutation == "missing-empty-display" else "FID"
+                )
+            if start and mutation == "publisher-changes-display":
+                reference.pop("displayFieldName")
+            if mutation == "different-named-display":
+                reference["displayFieldName"] = "SourceLabel"
+            if mutation == "invalid-display":
+                reference["displayFieldName"] = False
+            if start and mutation == "publisher-changes-id":
+                reference["features"][-1]["attributes"]["FID"] = 99
+            if (start and mutation == "publisher-truncated-final") or (
+                not start and mutation == "publisher-truncated-first"
+            ):
+                reference["features"].pop()
+            if mutation in {
+                "publisher-caps-pages",
+                "publisher-skipped-id",
+                "target-client-loses-row",
+            }:
+                reference["features"] = reference["features"][:2]
+                reference["exceededTransferLimit"] = start + len(
+                    reference["features"]
+                ) < len(expected)
+                if start == 2 and mutation == "publisher-skipped-id":
+                    reference["features"][0]["attributes"]["FID"] = 99
+            if start == 3 and mutation == "publisher-client-loses-row":
+                reference["features"].pop(0)
+            if start == 0 and mutation == "publisher-signals-end-early":
+                reference["exceededTransferLimit"] = False
+            if start >= 3 and mutation in {
+                "publisher-empty-terminal",
+                "publisher-gained-row",
+                "publisher-endless",
+            }:
+                reference["exceededTransferLimit"] = (
+                    start == 3 or mutation == "publisher-endless"
+                )
+                if start == len(expected) and mutation == "publisher-gained-row":
+                    reference["features"] = [{"attributes": {"FID": 100}}]
+            return reference
         assert url == "http://localhost/query"
         assert headers == {"X-API-Key": "synthetic"}
         if params.get("returnCountOnly") == "true":
@@ -77,11 +361,16 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
         assert params["orderByFields"] == "FID ASC"
         assert params["outFields"] == "FID" and params["returnGeometry"] == "false"
         offset, size = params["resultOffset"], params["resultRecordCount"]
+        target_projections[offset] = dict(params)
         offsets.append(offset)
         if offset and mutation == "repeat-page":
             offset = 0
         records = ids[:-1] if mutation in {"omit-last", "case-and-missing-row"} else ids
         rows = records[offset : offset + size]
+        if mutation in {"target-caps-pages", "publisher-client-loses-row"}:
+            rows = rows[:2]
+        if offset == 3 and mutation == "target-client-loses-row":
+            rows = rows[1:]
         if offset and mutation == "case-and-duplicate":
             rows[0] = records[offset - 1]
         more = offset + len(rows) < len(records)
@@ -115,8 +404,16 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
             "features": [{"attributes": {key: value}} for value in rows],
             "exceededTransferLimit": more,
         }
-        if mutation == "missing-empty-display":
+        if mutation in {"missing-empty-display", "both-omit-display"} or (
+            offset and mutation == "publisher-changes-display"
+        ):
             page.pop("displayFieldName")
+        if mutation == "null-instead-of-omitted":
+            page["displayFieldName"] = None
+        if mutation == "different-named-display":
+            page["displayFieldName"] = "TargetLabel"
+        if mutation == "invalid-display":
+            page["displayFieldName"] = 0
         if offset and mutation == "case-aliased-value":
             page["features"][-1]["attributes"]["fid"] = -1
         return page
@@ -130,14 +427,27 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
             {"X-API-Key": "synthetic"},
             set(expected),
             "FID",
-            "" if mutation == "missing-empty-display" else "FID",
+            "https://publisher.example/query",
             report,
         )
 
     if failure:
         with pytest.raises(municipal.QualificationBlocked, match=failure):
             verify()
-        assert report.get("sourceIdProjectionVerified") is not True
+        display_differences = {
+            "last-page-display": {"caseOnly": 1},
+            "missing-empty-display": {"empty/omitted": 2},
+            "null-instead-of-omitted": {"omitted/null": 2},
+            "extra-display": {"omitted/objectId": 2},
+            "different-named-display": {"named/named": 2},
+            "invalid-display": {"invalid/invalid": 2},
+        }.get(mutation, {})
+        display_fault = bool(display_differences)
+        assert report["displayProjectionDifferences"] == display_differences
+        assert report["sourceIdProjectionVerified"] is display_fault
+        assert report["sourceDisplayProjectionVerified"] is (
+            report.get("targetPagedIdsMatch") is True and not display_fault
+        )
         if mutation in {
             "renamed-everywhere",
             "last-page-case",
@@ -156,12 +466,27 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
             assert report["targetPagedIdsMatch"] is False
     else:
         verify()
-        assert offsets == [0, 3]
-        assert report["targetIdPages"] == 2
+        expected_offsets = [0, 2, 4] if mutation == "target-caps-pages" else [0, 3]
+        assert offsets == expected_offsets
+        expected_source_offsets = (
+            [0, 2, 3, 4]
+            if mutation in {"publisher-caps-pages", "target-caps-pages"}
+            else expected_offsets
+        )
+        if mutation == "publisher-empty-terminal":
+            expected_source_offsets = [0, 3, 5]
+        if mutation == "publisher-full-final-page":
+            expected_source_offsets = [0, 3, 6]
+        assert source_offsets == expected_source_offsets
+        for offset, projection in target_projections.items():
+            assert source_projections[offset] == projection
+        assert report["targetIdPages"] == len(expected_offsets)
         assert report["targetPagedIdsMatch"] is True
         assert report["sourceIdProjectionVerified"] is True
+        assert report["sourceDisplayProjectionVerified"] is True
+        assert report["displayProjectionDifferences"] == {}
         assert report["targetIdFieldMatches"] is (mutation != "renamed-declaration")
-    assert report["targetRecords"] == 5
+    assert report["targetRecords"] == len(expected)
     assert (
         report["missingTargetIds"]
         == report["unexpectedTargetIds"]
@@ -182,6 +507,8 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
         (("targetIdFieldMatches",), False),
         (("targetPagedIdsMatch",), False),
         (("sourceIdProjectionVerified",), None),
+        (("sourceDisplayProjectionVerified",), False),
+        (("sourceDisplayProjectionVerified",), None),
         (("missingTargetIds",), False),
         (("targetRecords",), 3.0),
         (
@@ -199,6 +526,8 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
         (("comparison", "verifiedQueries"), 0),
         (("comparison", "verifiedQueries"), None),
         (("comparison", "status"), "different"),
+        (("targetPagedIdsMatch",), None),
+        (("browserChecks", "honua-native", "devices", "mobile", "paintedMarkers"), 2),
         (("verificationStages", "browser"), "unverified"),
         (("browserChecks", "baseline", "devices", "mobile", "overlayCounts"), []),
         (("browserChecks", "honua-native", "devices", "mobile", "verifiedQueries"), 0),
@@ -231,14 +560,17 @@ def test_municipal_requires_nonempty_patch(tmp_path):
 
 def garden_report():
     return {
+        "sample": "seattle-p-patch",
         "cliExit": 0,
         "metadataGaps": [],
         "importState": "succeeded",
         "sourceComparison": {"sourceRecords": 3},
         "targetRecords": 3,
         "targetIdPages": 2,
+        "targetPagedIdsMatch": True,
         "targetIdFieldMatches": True,
         "sourceIdProjectionVerified": True,
+        "sourceDisplayProjectionVerified": True,
         "missingTargetIds": 0,
         "unexpectedTargetIds": 0,
         "comparison": {"status": "passed", "verifiedQueries": 4},
@@ -260,13 +592,65 @@ def garden_report():
             phase: {
                 "stage": "passed",
                 "devices": {
-                    device: {"overlayCounts": [2, 1], "verifiedQueries": reads}
+                    device: {"overlayCounts": [2, 1], "verifiedQueries": reads, "paintedMarkers": 3}
                     for device in ("desktop", "mobile")
                 },
             }
             for phase, reads in (("baseline", 0), ("honua-native", 2))
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("phase", "key", "value"),
+    [
+        ("baseline", None, None),
+        ("baseline", "initialInView", None),
+        ("honua-native", "initialInView", 1),
+        ("honua-native", "initialInView", False),
+        ("honua-native", "popupMatchedSource", False),
+        ("honua-native", "cameraMatchedSource", False),
+        ("honua-native", "cameraMatchedSource", None),
+        ("honua-native", "cameraErrorPixels", None),
+        ("honua-native", "cameraErrorPixels", 40),
+        ("honua-native", "cameraErrorPixels", -1),
+        ("honua-native", "cameraErrorPixels", False),
+    ],
+)
+@pytest.mark.parametrize("sample", ["cambridge-gardens", "synthetic-publisher"])
+def test_single_layer_qualification_requires_paired_browser_evidence(
+    monkeypatch, sample, phase, key, value
+):
+    monkeypatch.setitem(
+        municipal.CASES, sample, municipal.CASES["cambridge-gardens"].copy()
+    )
+    report = garden_report()
+    report["sample"] = sample
+    for mode, checks in report["browserChecks"].items():
+        for device in checks["devices"].values():
+            device["overlayCounts"] = [3]
+            device["initialInView"] = 0
+            if mode == "honua-native":
+                device["popupMatchedSource"] = True
+                device["cameraMatchedSource"] = True
+                device["cameraErrorPixels"] = 2
+    assert municipal.municipal_qualified(report)
+    devices = report["browserChecks"][phase]["devices"]
+    if key is None:
+        del devices["mobile"]
+    else:
+        devices["mobile"][key] = value
+    assert not municipal.municipal_qualified(report)
+
+
+@pytest.mark.parametrize("profile", [None, "unsupported"])
+def test_unrecognized_browser_profile_cannot_qualify(monkeypatch, profile):
+    report = garden_report()
+    report["sample"] = "synthetic-publisher"
+    monkeypatch.setitem(
+        municipal.CASES, report["sample"], {"overlays": 2, "browser": profile}
+    )
+    assert not municipal.municipal_qualified(report)
 
 
 @pytest.mark.parametrize(

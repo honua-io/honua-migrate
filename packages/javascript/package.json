@@ -35,7 +35,8 @@
     "build": "npm run clean --silent && tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
     "test": "npm run build --silent && vitest run",
-    "test:imported-app": "node --test upstream/test/imported-app-browser.test.mjs",
+    "pretest:imported-app": "npm run build --silent",
+    "test:imported-app": "node --test upstream/test/imported-app-browser.test.mjs upstream/test/embedded-camera-browser.test.mjs",
     "lint": "biome check upstream/src upstream/test",
     "docs:widget-guide": "npm run build --silent && node upstream/scripts/generate-widget-survival-guide.mjs write",
     "docs:widget-guide:check": "npm run build --silent && node upstream/scripts/generate-widget-survival-guide.mjs check",
@@ -49,12 +50,23 @@
     "@honua/sdk-esri-compat": "^0.2.3",
     "typescript": "^5.9.2"
   },
+  "peerDependencies": {
+    "playwright-core": "^1.58.2"
+  },
+  "peerDependenciesMeta": {
+    "playwright-core": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
     "@bufbuild/protobuf": "^2.15.0",
     "@connectrpc/connect": "^2.2.0",
     "@connectrpc/connect-web": "^2.2.0",
+    "@maplibre/maplibre-gl-leaflet": "0.1.4",
     "@types/node": "^26.6.3",
+    "leaflet": "1.9.4",
+    "maplibre-gl": "6.4.1",
     "playwright-core": "^1.58.2",
     "vite": "^8.1.5",
     "vitest": "^5.0.5"

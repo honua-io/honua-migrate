@@ -826,6 +826,178 @@ def test_cog_inventory_binds_only_reviewed_self_contained_assets(tmp_path):
         app_plan.raster_inventory(tmp_path, selected)
 
 
+@pytest.mark.parametrize("item_reference", [{"wkid": 3857}, "102100", 3857])
+def test_single_layer_viewer_uses_published_bounds_and_does_not_copy_artwork(monkeypatch, item_reference):
+    from honua_migrate import app_source
+
+    item_id = "e" * 32
+    url = "https://city.maps.arcgis.com/apps/mapviewer/index.html?layers=" + item_id
+    leaf_url = ROOT + "/4"
+    item = {"type": "Feature Service", "url": ROOT, "title": "Test layer",
+            "extent": [[1000000, 2000000], [1001000, 2001000]], "spatialReference": item_reference}
+    data = {"layers": [{"id": 4, "popupInfo": {"title": "{Name}", "description": "{Address}",
+            "showAttachments": True, "fieldInfos": [{"fieldName": "Hidden", "format": {}}]}}]}
+    leaf = {"name": "Sites", "type": "Feature Layer", "geometryType": "esriGeometryPoint",
+            "extent": {"xmin": 0, "ymin": 0, "xmax": 111319.490793, "ymax": 111325.142866,
+                       "spatialReference": {"wkid": 102100, "latestWkid": 3857}},
+            "fields": [{"name": k, "type": "esriFieldTypeString"} for k in ("Name", "Address")],
+            "minScale": 600000, "hasAttachments": False,
+            "drawingInfo": {"renderer": {"type": "simple", "symbol": {
+                "type": "esriPMS", "imageData": "vendor-artwork-sentinel"}}}}
+    docs = {f"content/items/{item_id}": item, f"content/items/{item_id}/data": data,
+            ROOT: {"layers": [{"id": 4, "geometryType": "esriGeometryPoint"}], "tables": []}, leaf_url: leaf, leaf_url + "/query": {"count": 14}}
+    seen = []
+
+    def read(self, path, *args, **kwargs):
+        seen.append(path)
+        return docs[path]
+
+    monkeypatch.setattr(app_plan.PortalClient, "get_json", read)
+    with app_source.resolved_app(url, None) as (app, source):
+        plan = app_plan.create_plan(app, TARGET, "honua-native", source, None)
+        inventory, binding = plan["actions"]
+        assert sorted(seen) == sorted(docs)
+        assert binding["source"] == leaf_url and inventory["sourceDigest"]
+        assert not any("initial view" in h for h in inventory["holds"])
+        assert any("circle" in h for h in inventory["holds"])
+        checkout = app_plan.local_checkout(app, source)
+        html = (checkout / "index.html").read_text()
+        assert "vendor-artwork-sentinel" not in html
+        config = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])
+        assert config["extent"] == pytest.approx([8.983153, 17.678914, 8.992136, 17.687473])
+        overlay, = config["layers"]
+        assert overlay["extent"] == pytest.approx([0, 0, 1, 1])
+        assert overlay["minScale"] == 600000
+        assert (overlay["popup"], overlay["descriptionField"], overlay["fields"]) == ("{Name}", "Address", [])
+    assert not checkout.exists()
+    item["extent"] = [[30, 30], [31, 31]]
+    with app_source.resolved_app(url, None) as (app, source):
+        accepted = app_plan.create_plan(app, TARGET, "honua-native", source, None)["actions"][0]
+        assert not any("initial view" in h for h in accepted["holds"])
+        assert accepted["sourceDigest"] != inventory["sourceDigest"]
+        html = (app_plan.local_checkout(app, source) / "index.html").read_text()
+        config = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])
+        assert config["extent"] == [30, 30, 31, 31]
+    item["extent"] = [[4, 4], [3, 3]]
+    with app_source.resolved_app(url, None) as (app, source):
+        held = app_plan.create_plan(app, TARGET, "honua-native", source, None)["actions"][0]
+        assert any("initial view" in h for h in held["holds"])
+        html = (app_plan.local_checkout(app, source) / "index.html").read_text()
+        config = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])
+        assert config["extent"] == pytest.approx([0, 0, 1, 1])
+    docs[leaf_url + "/query"] = {"count": 1_000_000}
+    with app_source.resolved_app(url, None) as (app, source):
+        held = app_plan.create_plan(app, TARGET, "honua-native", source, None)["actions"][0]
+        assert held["formatCandidates"][0]["byWorkload"]["readOnlyMap"] == "PMTiles"
+        assert app_plan.local_checkout(app, source) is None
+    docs[leaf_url + "/query"] = {"count": 14}
+    leaf["fields"][0]["domain"] = {"type": "codedValue", "codedValues": [{"code": "A", "name": "Open"}]}
+    with app_source.resolved_app(url, None) as (app, source):
+        app_plan.create_plan(app, TARGET, "honua-native", source, None)
+        assert app_plan.local_checkout(app, source) is None
+    del leaf["fields"][0]["domain"]
+    leaf["drawingInfo"]["renderer"]["type"] = "classBreaks"
+    with app_source.resolved_app(url, None) as (app, source):
+        held = app_plan.create_plan(app, TARGET, "honua-native", source, None)["actions"][0]
+        assert held["sourceDigest"] is None
+        assert app_plan.local_checkout(app, source) is None
+
+
+def test_saved_map_viewer_uses_authored_view_and_a_single_profiled_layer(monkeypatch):
+    from honua_migrate import app_source
+
+    item_id = "b" * 32
+    url = "https://city.maps.arcgis.com/apps/mapviewer/index.html?webmap=" + item_id
+    source_url = ROOT + "/4"
+    extent = {"xmin": -15, "ymin": 31, "xmax": -14, "ymax": 32, "spatialReference": {"wkid": 4326}}
+    layer = {
+        "id": "reviewed_sites", "layerType": "ArcGISFeatureLayer", "title": "Survey sites",
+        "url": source_url, "visibility": True, "minScale": 200000,
+        "layerDefinition": {"definitionExpression": "category=2"},
+        "popupInfo": {"title": "{name}", "fieldInfos": [{"fieldName": "name"}]},
+    }
+    data = {"operationalLayers": [layer], "initialState": {"viewpoint": {"targetGeometry": extent}}}
+    leaf = {
+        "name": "Points", "geometryType": "esriGeometryPoint", "type": "Feature Layer",
+        "extent": extent, "minScale": 400000, "definitionExpression": "status=1",
+        "fields": [{"name": "name", "alias": "Site name", "type": "esriFieldTypeString"}],
+        "drawingInfo": {"renderer": {"type": "simple", "symbol": {
+            "type": "esriSMS", "style": "esriSMSCircle", "size": 8, "color": [0, 23, 124, 255],
+            "outline": {"type": "esriSLS", "style": "esriSLSSolid", "width": 2, "color": [0, 0, 0, 255]},
+        }}},
+    }
+    docs = {
+        f"content/items/{item_id}": {"type": "Web Map", "title": "Survey", "extent": [[0, 0], [1, 1]]},
+        f"content/items/{item_id}/data": data, source_url: leaf, source_url + "/query": {"count": 3},
+    }
+    seen = []
+
+    def read(self, path, *args, **kwargs):
+        seen.append(path)
+        return docs[path]
+
+    monkeypatch.setattr(app_plan.PortalClient, "get_json", read)
+    with app_source.resolved_app(url, None) as (app, source):
+        inventory, binding = app_plan.create_plan(app, TARGET, "honua-native", source, None)["actions"]
+        checkout = app_plan.local_checkout(app, source)
+        assert checkout and binding["source"] == source_url
+        assert sorted(seen) == sorted(docs)
+        assert inventory["mapViewerRootItem"] == item_id and inventory["sourceDigest"]
+        html = (checkout / "index.html").read_text()
+        cfg = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])
+        assert cfg["extent"] == [-15, 31, -14, 32]
+        spec, = cfg["layers"]
+        assert (spec["title"], spec["where"], spec["minScale"]) == ("Survey sites", "(status=1) AND (category=2)", 200000)
+        assert spec["fields"] == [["name", "Site name"]] and spec["visible"]
+    assert not checkout.exists()
+
+    # Cached raster basemaps stay in draw order and are never crawled during planning.
+    base_url = "https://tiles.example.test/atlas/MapServer"
+    terrain = {"layerType": "ArcGISTiledMapServiceLayer", "url": base_url, "minScale": 42000}
+    labels = {**terrain, "url": base_url.replace("atlas", "labels"), "minScale": 0,
+              "isReference": True, "opacity": 0.65}
+    data["baseMap"] = {"baseMapLayers": [terrain, labels], "title": "Local survey"}
+    seen.clear()
+    with app_source.resolved_app(url, None) as (app, source):
+        inventory = app_plan.create_plan(app, TARGET, "honua-native", source, None)["actions"][0]
+        checkout = app_plan.local_checkout(app, source)
+        assert checkout and inventory["sourceDigest"]
+        cfg = json.loads((checkout / "index.html").read_text().split('id="honua-embed-map">')[1].split("</script>")[0])
+        assert [layer["url"] for layer in cfg["basemapLayers"]] == [terrain["url"], labels["url"]]
+        assert cfg["basemapLayers"][0]["minScale"] == 42000
+        assert cfg["basemapLayers"][1]["opacity"] == 0.65 and cfg["basemapLayers"][1]["isReference"]
+        assert sorted(seen) == sorted(docs)
+
+    for unsupported in [{"effect": "blur(15px)"}, {"opacity": 2}, {"url": base_url + "?token=local"}]:
+        data["baseMap"]["baseMapLayers"] = [terrain, {**labels, **unsupported}]
+        with app_source.resolved_app(url, None) as (app, source):
+            inventory = app_plan.create_plan(app, TARGET, "honua-native", source, None)["actions"][0]
+            assert inventory["sourceDigest"] is None and app_plan.local_checkout(app, source) is None
+
+    # A shared tile service can supply two styles with different draw order.
+    vector = {
+        "layerType": "VectorTileLayer",
+        "url": "https://tiles.example.test/atlas/VectorTileServer",
+        "styleUrl": "https://tiles.example.test/styles/background.json",
+    }
+    reference = {**vector, "styleUrl": "https://tiles.example.test/styles/labels.json", "isReference": True}
+    data["baseMap"] = {"baseMapLayers": [vector, reference]}
+    seen.clear()
+    with app_source.resolved_app(url, None) as (app, source):
+        inventory = app_plan.create_plan(app, TARGET, "honua-native", source, None)["actions"][0]
+        checkout = app_plan.local_checkout(app, source)
+        assert checkout and inventory["sourceDigest"]
+        cfg = json.loads((checkout / "index.html").read_text().split('id="honua-embed-map">')[1].split("</script>")[0])
+        assert cfg["basemapLayers"] == [{k: v for k, v in entry.items() if k != "layerType"} for entry in (vector, reference)]
+        assert set(seen) <= docs.keys()
+
+    for style in [None, vector["styleUrl"] + "?token=private", vector["styleUrl"].replace("styles/", "styles%3B/")]:
+        data["baseMap"]["baseMapLayers"] = [vector, {**reference, "styleUrl": style}]
+        with app_source.resolved_app(url, None) as (app, source):
+            app_plan.create_plan(app, TARGET, "honua-native", source, None)
+            assert app_plan.local_checkout(app, source) is None
+
+
 def test_embed_reuses_binding_and_preserves_overlay_configuration(monkeypatch):
     from honua_migrate import app_source, embedded_map
 
@@ -866,11 +1038,12 @@ def test_embed_reuses_binding_and_preserves_overlay_configuration(monkeypatch):
 
     body = f'<html><iframe src="{webmap}"></iframe></html>'
     layers = [layer("Public", "kind=1"), layer("Private", "kind=2")]
+    map_data = {"operationalLayers": layers}
     monkeypatch.setattr(app_source, "read_body", lambda *a, **kw: body.encode())
     monkeypatch.setattr(
         embedded_map,
         "read_json",
-        lambda url, **kw: meta if url == item else {"operationalLayers": layers},
+        lambda url, **kw: meta if url == item else map_data,
     )
     with app_source.resolved_app(page, None) as (name, checkout):
         assert name == item
@@ -880,7 +1053,42 @@ def test_embed_reuses_binding_and_preserves_overlay_configuration(monkeypatch):
         assert len({layer["source"] for layer in cfg["layers"]}) == 1
         assert [layer["where"] for layer in cfg["layers"]] == ["kind=1", "kind=2"]
         assert cfg["layers"][0]["fields"] == [["Address", "Site"]]
+        assert cfg["extent"] == [-1, -1, 1, 1]
     assert not checkout.exists()
+    tile_url = "https://tiles.example.org/arcgis/rest/services/Regional/MapServer"
+    for entry, expected in (
+        ({"layerType": "ArcGISTiledMapServiceLayer", "url": tile_url}, [{"url": tile_url}]),
+        ({"layerType": "VectorTileLayer", "isReference": True}, None),
+    ):
+        map_data["baseMap"] = {"baseMapLayers": [entry]}
+        with app_source.resolved_app(page, None) as (_, checkout):
+            html = (checkout / "index.html").read_text()
+            cfg = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])
+            assert cfg.get("basemapLayers") == expected
+            assert cfg.get("unsupportedBasemap", False) is (expected is None)
+            assert len(cfg["layers"]) == 2
+    del map_data["baseMap"]
+    viewpoint = {
+        "rotation": 0,
+        "targetGeometry": {
+            "xmin": 1000000, "ymin": 2000000, "xmax": 1001000, "ymax": 2001000,
+            "spatialReference": {"wkid": 102100, "latestWkid": 3857},
+        },
+    }
+    map_data["initialState"] = {"viewpoint": viewpoint}
+    for url, bounds in (
+        (webmap, [8.983153, 17.678914, 8.992136, 17.687473]),
+        (webmap + "&extent=3,5,4,6", [3, 5, 4, 6]),
+    ):
+        with app_source.resolved_app(url, None) as (_, checkout):
+            html = (checkout / "index.html").read_text()
+            config = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])
+            assert config["extent"] == pytest.approx(bounds)
+    for invalid in ({"rotation": 25}, {"scale": 10000}, {"targetGeometry": {"x": 1, "y": 2}}):
+        map_data["initialState"]["viewpoint"] = {**viewpoint, **invalid}
+        with app_source.resolved_app(webmap, None) as resolved:
+            assert resolved == (item, None)
+    del map_data["initialState"]
     for url, native in ((webmap, False), (webmap + "&token=private", True)):
         with app_source.resolved_app(url, None, native=native) as resolved:
             assert resolved == (item, None)

@@ -17,6 +17,7 @@ import typer
 
 from .app_content import convert_dataset
 from .app_plan import (
+    MapViewerDeployment,
     create_plan,
     is_portable_srid,
     layer_action,
@@ -297,6 +298,12 @@ def migrate_checkout(
             "mode": inventory["mode"],
             "bindings": bindings,
         }
+        if (
+            compare_browser
+            and inventory["mode"] == "honua-native"
+            and len(inventory.get("mapViewerLayerItems", [])) == 1
+        ):
+            request["observeLayerViewer"] = True
         with timed(seconds, "codemod"):
             process = subprocess.run(
                 [engine, "app-preview"],
@@ -652,7 +659,7 @@ def run_app(
     if browser_script is not None:
         if isinstance(browser_script, str):
             validate_script(browser_script)
-        if not yes or checkout is None:
+        if not yes or (checkout is None and not isinstance(app, MapViewerDeployment)):
             raise typer.BadParameter(
                 "Browser verification requires --yes and a source checkout or standalone app URL."
             )
@@ -667,6 +674,10 @@ def run_app(
         plan = create_plan(
             app, target, mode, source, portal, cog_asset, profile_delivery
         )
+    if isinstance(app, MapViewerDeployment):
+        checkout = local_checkout(app, source)
+        if browser_script is not None and checkout is None:
+            raise typer.BadParameter("Browser verification requires a supported viewer or source checkout.")
     if (
         reviewed_plan is not None
         and load_plan(reviewed_plan)["plan_digest"] != plan["plan_digest"]

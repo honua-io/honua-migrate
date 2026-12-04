@@ -563,10 +563,13 @@ def test_multilayer_review_reads_shared_publisher_metadata_once_per_review(monke
 
 
 @pytest.mark.parametrize(
-    ("served", "still_listed"), [(True, True), (False, True), (True, False)]
+    ("served", "still_listed", "put_status"),
+    [(True, True, 200), (False, True, 200), (True, False, 200), (True, True, 502)],
 )
 @responses.activate
-def test_only_public_readback_clears_renderer_gap(served, still_listed, monkeypatch):
+def test_only_public_readback_clears_renderer_gap(
+    served, still_listed, put_status, monkeypatch
+):
     target = "https://honua.example"
     dest = target + "/rest/services/roads/FeatureServer/1"
     endpoint = target + "/api/v1/admin/metadata/layers/11/drawing-info"
@@ -592,7 +595,7 @@ def test_only_public_readback_clears_renderer_gap(served, still_listed, monkeypa
 
     def apply(request):
         applied.append(json.loads(request.body))
-        return 200, {}, "{}"
+        return put_status, {}, "{}"
 
     responses.add_callback(responses.PUT, endpoint, callback=apply)
     monkeypatch.setattr(published_metadata, "published_layer", read_layer)
@@ -682,12 +685,72 @@ def test_public_readback_rejects_invalid_dimension_declarations(malformed):
 def test_public_readback_detects_added_or_duplicate_fields(unexpected):
     fields = [{"name": "id"}, {"name": "label"}]
     source = {"layer": {"fields": fields}}
-    assert published_metadata.metadata_gaps(
-        source, {"layer": {"fields": list(reversed(fields))}}
-    ) == []
+    assert (
+        published_metadata.metadata_gaps(
+            source, {"layer": {"fields": list(reversed(fields))}}
+        )
+        == []
+    )
     assert published_metadata.metadata_gaps(
         source, {"layer": {"fields": [*fields, unexpected]}}
     ) == ["layer.fields"]
+
+
+def test_spatial_readback_explains_gaps_without_emitting_publisher_values(monkeypatch):
+    reference = {"wkid": 102100, "latestWkid": 3857}
+    extent = {
+        "xmin": 1.25,
+        "xmax": 2,
+        "spatialReference": {**reference, "wkt": "publisher reference text"},
+    }
+    service = {"layers": [{"id": 7}], "initialExtent": extent, "fullExtent": extent}
+    layer = {
+        "id": 7,
+        "name": "Roads",
+        "fields": [FIELD],
+        "extent": extent,
+        "spatialReference": reference,
+        "sourceSpatialReference": {**reference, "publisher custom key": 123},
+    }
+    published_service = {
+        **service,
+        "initialExtent": {
+            "xmin": 1.5,
+            "xmax": 2.0,
+            "spatialReference": {"wkid": 3857, "latestWkid": 3857},
+        },
+    }
+    published_layer = {
+        **layer,
+        "extent": None,
+        "sourceSpatialReference": reference,
+    }
+    del published_layer["spatialReference"]
+    calls = []
+
+    def read(url, *args, **kwargs):
+        calls.append(url)
+        return (
+            (service, layer) if url == LAYER else (published_service, published_layer)
+        )
+
+    monkeypatch.setattr(published_metadata, "published_layer", read)
+    target = "https://honua.example"
+    records, gaps = published_metadata.review_publications(
+        {LAYER: {"serviceId": "roads", "layerId": 7}}, target
+    )
+    expected = {
+        "layer.extent": {"different": {"value": 1}},
+        "layer.spatialReference": {"missing": {"value": 1}},
+        "layer.sourceSpatialReference": {"missing": {"other": 1}},
+        "service.initialExtent": {
+            "different": {"xmin": 1, "spatialReference.wkid": 1},
+            "missing": {"spatialReference.wkt": 1},
+        },
+    }
+    assert gaps == sorted(expected)
+    assert records[LAYER]["spatialDifferences"] == expected
+    assert calls == [LAYER, target + "/rest/services/roads/FeatureServer/7"]
 
 
 def test_field_differences_are_content_free_and_do_not_relax_readback():
@@ -727,6 +790,14 @@ def test_field_differences_are_content_free_and_do_not_relax_readback():
     [
         "dedicated",
         "shared",
+        "dedicated-resource-in-shared-service",
+        "shared-local-resource",
+        "ambiguous-local-id",
+        "legacy-shared",
+        "numeric-protocol-alias",
+        "alias-on-other-storage",
+        "named-feature-sibling",
+        "map-visible-alias",
         "shared-resource",
         "unknown",
         "older-plan",
@@ -740,11 +811,37 @@ def test_service_edits_need_a_reviewed_dedicated_binding_and_public_readback(
     target = "https://honua.example"
     path = target + "/api/v1/admin/services/roads"
     discovery_path = path + "/discovery"
-    rows = [{"serviceName": "roads", "identifier": "1", "previewStorageLayerId": 11}]
-    if case == "shared":
+
+    def impact(identifier, index, storage, feature=True):
+        return {
+            "serviceName": "roads",
+            "identifier": identifier,
+            "layerIndex": index,
+            "isFeatureServerLayer": feature,
+            "previewStorageLayerId": storage,
+        }
+
+    rows = [impact("1", 1, 11)]
+    if case in {"shared", "dedicated-resource-in-shared-service", "legacy-shared"}:
+        rows.append(impact("2", 2, 12))
+        if case == "legacy-shared":
+            for row in rows:
+                del row["layerIndex"], row["isFeatureServerLayer"]
+    elif case in {"shared-local-resource", "ambiguous-local-id"}:
         rows.append(
-            {"serviceName": "roads", "identifier": "2", "previewStorageLayerId": 12}
+            impact("2", 2, 11)
+            if case == "shared-local-resource"
+            else impact("1", 1, 12)
         )
+    elif case in {"numeric-protocol-alias", "alias-on-other-storage"}:
+        rows[0]["identifier"] = "legacy-feature"
+        rows.append(
+            impact("1", None, 12 if case == "alias-on-other-storage" else 11, False)
+        )
+    elif case == "named-feature-sibling":
+        rows.append(impact("legacy-feature", 37, 11))
+    elif case == "map-visible-alias":
+        rows.append(impact("catalog", 37, 11, False))
     elif case == "unknown":
         rows[0]["previewStorageLayerId"] = None
     doc = {
@@ -755,7 +852,16 @@ def test_service_edits_need_a_reviewed_dedicated_binding_and_public_readback(
         "affectedPublications": rows,
     }
     responses.get(discovery_path, json={"data": doc})
-    resource_rows = list(rows)
+    resource_rows = (
+        rows[:1]
+        if case
+        in {
+            "dedicated-resource-in-shared-service",
+            "alias-on-other-storage",
+            "legacy-shared",
+        }
+        else list(rows)
+    )
     if case == "shared-resource":
         resource_rows.append(
             {"serviceName": "parks", "identifier": "5", "previewStorageLayerId": 11}
@@ -779,14 +885,21 @@ def test_service_edits_need_a_reviewed_dedicated_binding_and_public_readback(
     renderer_path = target + "/api/v1/admin/metadata/layers/11/drawing-info"
     responses.add_callback(responses.PUT, renderer_path, callback=edit)
     layer = {"name": "Roads", "copyrightText": "Publisher", "drawingInfo": RENDERER}
+    target_reads = []
 
     def read(url, headers=None, *, service_reader=None):
         if url == LAYER:
             return {"serviceDescription": "Survey roads", "layers": [{"id": 7}]}, dict(
                 layer, id=7
             )
+        target_reads.append(url)
         result = {"id": 1, "name": "Roads"}
-        service = {"layers": [{"id": 1}]}
+        public_ids = {1} | {
+            row["layerIndex"]
+            for row in rows
+            if row.get("isFeatureServerLayer") and row["layerIndex"] is not None
+        }
+        service = {"layers": [{"id": index} for index in sorted(public_ids)]}
         for url, _ in writes:
             if url == discovery_path and case != "etag-conflict":
                 service["serviceDescription"] = "Survey roads"
@@ -805,13 +918,31 @@ def test_service_edits_need_a_reviewed_dedicated_binding_and_public_readback(
     _, gaps = published_metadata.review_publications(
         bindings, target, apply=True, **options
     )
+    assert len(target_reads) == (2 if writes else 1)
     assert ("service.serviceDescription" in gaps) == (
-        case not in {"dedicated", "shared-resource"}
+        case not in {"dedicated", "shared-resource", "numeric-protocol-alias"}
     )
     assert ("layer.drawingInfo" in gaps) == (
-        case in {"shared", "shared-resource", "unknown"}
+        case
+        in {
+            "shared",
+            "shared-resource",
+            "shared-local-resource",
+            "ambiguous-local-id",
+            "unknown",
+            "named-feature-sibling",
+            "map-visible-alias",
+            "legacy-shared",
+        }
     )
-    assert "layer.copyrightText" not in gaps
+    assert [body for url, body in writes if url == renderer_path] == (
+        [] if "layer.drawingInfo" in gaps else [RENDERER]
+    )
+    assert ("layer.copyrightText" in gaps) == ("layer.drawingInfo" in gaps)
+    assert bool([url for url, _ in writes if url == path + "/layers/1/metadata"]) == (
+        "layer.copyrightText" not in gaps
+    )
+    assert all("/layers/12/" not in call.request.url for call in responses.calls)
     assert [body for url, body in writes if url == discovery_path] == (
         [
             {
@@ -821,7 +952,8 @@ def test_service_edits_need_a_reviewed_dedicated_binding_and_public_readback(
                 "description": "Survey roads",
             }
         ]
-        if case in {"dedicated", "shared-resource", "etag-conflict"}
+        if case
+        in {"dedicated", "shared-resource", "etag-conflict", "numeric-protocol-alias"}
         else []
     )
 

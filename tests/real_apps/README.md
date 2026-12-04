@@ -31,13 +31,18 @@ node tests/real_apps/readers/map-tour.cjs "$PAGE" "$MAP" "$ITEM" "$LAYER" "$TITL
 
 Use `--synthetic` to generate the source page, web map and stops locally. Both forms sample the same marker with its layer shown, hidden and restored at desktop and phone widths. At phone width the runner also clicks every marker and compares the selected record with the source. Screenshots stay in memory.
 
-Three other Kentucky listings cover distinct service cases.
+Other Kentucky listings cover distinct app and service cases.
 
 | Catalog entry | Qualification scope |
 | --- | --- |
 | [Kentucky river boundary polygons](https://opengisdata.ky.gov/datasets/mississippi-river-and-ohio-river-polygon-kentucky-border/about) | CC0 polygons. Read back GeoParquet with an independent reader and compare every ID, attribute and polygon footprint. A live service import needs a separate check. |
 | [Kentucky topographic web map](https://opengisdata.ky.gov/maps/799053a02d3b4c9286b3f26033e24407/about) | Four basemap layers, zero operational features. Review the tile services before fetching assets. |
 | [Kentucky landslides listing](https://opengisdata.ky.gov/maps/446f2e3c3b7140f18f11ba946c8290fb/about) | The item points to a MapServer with five leaf layers covering point, line and polygon geometry. Check the publisher’s terms before importing records. |
+| [Kentucky Natural Color Imagery Tile Index web map](https://www.arcgis.com/home/item.html?id=ba05e691cf3a4acd9583b12ccf09856e) | The web map and its [Aerial Tile Index feature service](https://www.arcgis.com/home/item.html?id=d367afe4832844faa219859e47525967) both declare CC0. The map configures a popup on layer 0 of that service. On desktop and mobile, select the same tile footprint and compare the popup with the published map. Check other layers’ terms individually. |
+| [KyFromAbove Phase 2 Image Dates app](https://www.arcgis.com/home/item.html?id=05914a261f8a4101a64db58a082aa8f3) | The [Sidebar web map](https://www.arcgis.com/home/item.html?id=ca20341a32b6445aaee8a0e52d462a28) uses Kentucky-hosted MapServer layers. DGI lists CC0 ArcGIS Online feature services for the [image frames](https://www.arcgis.com/home/item.html?id=750b5531b7214fa6828ddc175d393820) and [centroids](https://www.arcgis.com/home/item.html?id=81d87f90c8494c788ee34c8977e6a7ce). Using either as a backing source requires comparing it with the service the map actually uses. The app item lists no reuse terms. |
+| [Kentucky’s Libraries web map](https://www.arcgis.com/home/item.html?id=25955f3c24924155b6b3cc23af00bd21) | Held-out candidate. The map and its single [operational feature layer](https://www.arcgis.com/home/item.html?id=74a6e8a2b7b44ba2973a28ad51e9bdcb) declare CC0. Use the published map as the browser baseline. Compare the opening extent, visible library locations, layer toggle and a library popup on desktop and phone. Independently verify service metadata and every object ID across page boundaries. The basemap references four separate resources with their own terms. Preserve remote references and check the visible background at the opening extent. |
+
+Kentucky’s Libraries combines two vector styles with Kentucky imagery and hillshade tile services. The World Topographic style lists the Esri Master License Agreement. The Commonwealth vector style’s item has an empty terms field. KyFromAbove publishes its acquired imagery and elevation data in the public domain. The end-to-end case remains pending until the converted client can display the applicable styles under their terms, at the source scales and with the required credits. Inspect catalog metadata before requesting tiles. [World Topographic style](https://www.arcgis.com/home/item.html?id=18d32a699af64bfba4e78eba5a4dd705) · [Commonwealth style](https://www.arcgis.com/home/item.html?id=251735c1c7b7484dafd85610ba715b5f) · [Phase 3 imagery service](https://www.arcgis.com/home/item.html?id=bafbfee24cf740b4a735fbd498469fe4) · [KyFromAbove distribution policy](https://kygeonet.ky.gov/kyfromabove/pdfs/KyFromAboveDistributionPolicy.pdf)
 
 The pinned Portland chart, Connecticut towns map and Philadelphia Wi-Fi finder below provide source-available app candidates with links to code and data provenance.
 
@@ -46,6 +51,10 @@ The pinned Portland chart, Connecticut towns map and Philadelphia Wi-Fi finder b
 Give the runner a case name. It tries the public city page first and records the entry point that discovered the reviewed service. Cambridge, Philadelphia and Seattle require a disposable Honua deployment and the pinned .NET import helper `honua-migrate-import` on `PATH` for the service import. Raleigh requires GDAL with Parquet support for the catalog snapshot. Pass `--output` to save a content-free summary.
 
 When the published field schema differs, the summary counts case changes in field names, missing or additional fields, ambiguous matches and differences in schema properties. The metadata verdict checks exact field names. Field names and values stay in scratch.
+
+The paging check sends the same ordered, ID-only query to the publisher and Honua. It compares `displayFieldName` on each page, including whether the publisher omits it or returns an empty string. The layer's `displayField` is checked separately on the layer resource. The summary records the paging verdict and counts.
+
+For published extents and coordinate systems, the summary identifies which standard properties are missing or have different values. Coordinates and coordinate system definitions stay in scratch.
 
 ```sh
 python tests/real_apps/municipal.py cambridge-gardens --compose ../honua-server/docker-compose.yml
@@ -59,6 +68,8 @@ Cambridge’s Map Viewer link identifies the Community Gardens layer. Compare th
 Philadelphia’s Vue app specifies its Wi-Fi layer with a literal query URL. Try the public page first, then the pinned app source. Check the download IDs, the import and published field definitions. Report UI verification separately. [Public finder](https://www.phila.gov/wifi/) · [Pinned app source and license](https://github.com/CityOfPhiladelphia/wifi-finder/tree/eb8ff2add456d38e56b8d9878781acb748593d21) · [Wi-Fi dataset and terms](https://opendataphilly.org/datasets/free-wifi/)
 
 Seattle’s embedded web map shows two filtered overlays of one service. Compare the download with the service, import the shared layer once, and read the published feature IDs across page boundaries. Project the publisher’s coordinates independently and check that every marker in each overlay paints at its expected position, including colocated markers. Check overlay membership, popups, zoom and layer controls with desktop clicks and mobile taps. [Public garden map](https://www.seattle.gov/neighborhoods/p-patch-gardening/map-of-gardens) · [City web map](https://www.arcgis.com/home/item.html?id=73a5e4bb473440e28778c4915851d7ed) · [P-Patch dataset and terms](https://data-seattlecitygis.opendata.arcgis.com/datasets/SeattleCityGIS::p-patch-1)
+
+The city’s two visible basemap styles share one vector tile service URL. Preserve both style references. Verify the background below the operational layers, the labels above them, and the city attribution. Deduplicating by service URL would discard one of the two styles. [Seattle background style](https://www.arcgis.com/home/item.html?id=93abd599ff7e4fae9ae6bdbff8656760) · [Seattle reference labels](https://www.arcgis.com/home/item.html?id=e4a4a43bcd294fda873d4c00fb71fd19)
 
 Raleigh’s published web map identifies the municipal art inventory. Compare the publisher’s GeoJSON with service IDs and coordinates, read back the GeoParquet snapshot and its service metadata, and request attachment counts only. [City collection](https://raleighnc.gov/arts/services/municipal-art-collection) · [Published web map](https://www.arcgis.com/home/item.html?id=7bfb2fd16afc4fbbae5ce4ca39c7a89d) · [City inventory and terms](https://www.arcgis.com/home/item.html?id=4d4e7ef8231743c58d7823d481cc7b6c)
 

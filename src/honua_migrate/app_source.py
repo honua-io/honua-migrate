@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import re
 import stat
 import zipfile
@@ -20,11 +19,12 @@ from .app_plan import (
     ITEM,
     SERVICE,
     SKIP,
+    MapViewerDeployment,
     PortalDeployment,
     hub_item_id,
     map_viewer_layers,
 )
-from .embedded_map import embed_item, materialize_embed
+from .embedded_map import embed_item, materialize_embed, write_viewer_manifest
 from .map_tour import tour_options
 from .published_metadata import read_body
 from .services.geoservices_rest import _safe_url
@@ -103,6 +103,13 @@ def resolved_app(app: str, source: Path | None, *, native: bool = True):
         yield app, source
         return
     direct = embed_item(app) if source is None else None
+    if source is None and native and re.fullmatch(
+        r"https://(?:www\.arcgis\.com|[a-z0-9-]+\.maps\.arcgis\.com)"
+        r"/apps/mapviewer/(?:index\.html)?\?(?:layers|webmap)=[0-9a-f]{32}", app, re.I
+    ) and parts.query.startswith(("layers=", "webmap=")):
+        with TemporaryDirectory(prefix="honua-map-viewer-") as temporary:
+            yield MapViewerDeployment(app, Path(temporary)), None
+        return
     if not direct and (
         SERVICE.fullmatch(app.rstrip("/"))
         or hub_item_id(app)
@@ -181,14 +188,5 @@ def resolved_app(app: str, source: Path | None, *, native: bool = True):
             if not native or not materialize_embed(frame, item, root):
                 yield item, None
                 return
-        (root / "package.json").write_text(
-            json.dumps(
-                {
-                    "private": True,
-                    "type": "module",
-                    "scripts": {"build": "vite build --target esnext"},
-                    "devDependencies": {"vite": "7.2.0"},
-                }
-            )
-        )
+        write_viewer_manifest(root)
         yield (item, root) if frame else (str(root), None)

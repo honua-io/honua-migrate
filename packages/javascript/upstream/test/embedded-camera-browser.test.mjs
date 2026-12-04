@@ -1,0 +1,435 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { chromium, devices } from "playwright-core";
+import { build, preview } from "vite";
+import { boundLayerViewer, convertEmbeddedMap } from "../../dist/migration/embedded-map.js";
+import { checkPaintedMarker } from "../scripts/marker-paint.cjs";
+import { cameraErrorPixels, observeLeafletMap, readLeafletCamera, sourceLayerReady } from "../scripts/municipal-browser.mjs";
+
+let root, server, browser, url;
+const layerTitle = "Neighborhood survey sites and public observation stations";
+before(async () => {
+  root = await mkdtemp(join(tmpdir(), "honua-camera-"));
+  const layer = {
+    source: "synthetic", title: layerTitle, extent: [-1, -1, 1, 1], visible: true,
+    where: "1=1", popup: "{NAME}", fields: [], size: 9, fill: [0, 80, 200, 255],
+    stroke: [0, 0, 0, 255], width: 1,
+  };
+  const config = {
+    title: "Synthetic layer", extent: [30, 30, 31, 31], layers: [layer],
+    home: true, zoom: true, legend: true, credit: "",
+  };
+  const source = '<!doctype html><meta charset="utf-8"><title>Synthetic layer</title>' +
+    '<style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}</style>' +
+    '<iframe title="Source map" src="https://www.arcgis.com/apps/mapviewer/index.html?webmap=' +
+    '0'.repeat(32) + '"></iframe>\n<script type="application/json" id="honua-embed-map">' +
+    JSON.stringify(config) + '</script>\n';
+  const bindings = {synthetic: {serviceId: "test", layerId: 0}};
+  const viewer = boundLayerViewer(source, bindings);
+  assert.equal(viewer.layer, "synthetic");
+  assert.equal(boundLayerViewer(source, {}), undefined);
+  const html = convertEmbeddedMap(source, "http://127.0.0.1", bindings, {
+    url: viewer.url,
+    views: [
+      {viewportWidth: 1200, chromeHeight: 62, center: [62, 70], zoom: 6.25},
+      {viewportWidth: 412, chromeHeight: 52, center: [69, 78], zoom: 3},
+    ],
+  });
+  assert.equal(typeof html.html, "string");
+  await writeFile(join(root, "index.html"), html.html);
+  const tileUrl = name => "https://tiles.example.test/" + name + "/MapServer";
+  const tiledConfig = {...config, basemapLayers: [
+    {url: tileUrl("regional"), maxScale: 4700000},
+    {url: tileUrl("detail"), minScale: 4800000},
+    {url: tileUrl("reference"), isReference: true, opacity: 0.5},
+    {url: tileUrl("hidden"), visibility: false},
+  ]};
+  const tiled = convertEmbeddedMap(source.replace(JSON.stringify(config), JSON.stringify(tiledConfig)), "http://127.0.0.1", bindings);
+  assert.equal(typeof tiled.html, "string");
+  await writeFile(join(root, "tiled.html"), tiled.html);
+  const unsupported = convertEmbeddedMap(source.replace(JSON.stringify(config),
+    JSON.stringify({...config, unsupportedBasemap: true})), "http://127.0.0.1", bindings);
+  await writeFile(join(root, "unsupported.html"), unsupported.html);
+  const service = "https://tiles.example.test/atlas/VectorTileServer";
+  const vectorConfig = {...config, basemapLayers: [
+    {url: service, styleUrl: "https://tiles.example.test/styles/background.json"},
+    {url: service, styleUrl: "https://tiles.example.test/styles/reference.json", isReference: true, opacity: 0.5},
+  ]};
+  const vector = convertEmbeddedMap(source.replace(JSON.stringify(config), JSON.stringify(vectorConfig)), "http://127.0.0.1", bindings);
+  assert.equal(vector.vectorBasemap, true);
+  assert.equal(tiled.vectorBasemap, false);
+  await writeFile(join(root, "vector.html"), vector.html);
+  await symlink(fileURLToPath(new URL("../../node_modules",import.meta.url)),join(root,"node_modules"),"dir");
+  // Exercise the generated viewer and real Leaflet with one controlled service response.
+  const sdk = join(root, "test-sdk.mjs");
+  await writeFile(sdk, "export class HonuaClient {featureLayer() {return {queryFeatures: () => window.readSyntheticPage()};}}");
+  const leaflet = dirname(fileURLToPath(import.meta.resolve("leaflet/package.json")));
+  await build({
+    root, configFile: false, logLevel: "error",
+    resolve: { alias: {leaflet, "@honua/sdk/grpc-web": sdk} },
+    build: {target: "esnext", rollupOptions: {input: ["index.html", "tiled.html", "unsupported.html", "vector.html"].map(name => join(root, name))}},
+  });
+  server = await preview({root, configFile: false, logLevel: "error", preview: {host: "127.0.0.1", port: 0}});
+  url = "http://127.0.0.1:" + server.httpServer.address().port;
+  browser = await chromium.launch({args:["--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
+});
+after(async () => {
+  await browser?.close();
+  await server?.close();
+  if (root) await rm(root, {recursive: true, force: true});
+});
+
+function markerAtScreenPosition(element) {
+  const box = element.getBoundingClientRect();
+  return box.width > 0 && box.height > 0 &&
+    document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === element;
+}
+
+async function syntheticTileServices(page, {invalidOrigins = [], beforeMetadata, readFeatures} = {}) {
+  const metadata = [], tiles = new Set();
+  const colors = {regional:"red", detail:"lime", reference:"blue"};
+  await page.route("https://tiles.example.test/**", async route => {
+    const address = new URL(route.request().url());
+    const [, name, service, operation, z, row, col] = address.pathname.split("/");
+    assert.equal(service, "MapServer");
+    if (address.search === "?f=json" && !operation) {
+      metadata.push(name);
+      await beforeMetadata?.(name);
+      return route.fulfill({json: {singleFusedMapCache:true, copyrightText:name + " survey",
+        tileInfo:{spatialReference:{wkid:102100,latestWkid:3857},rows:256,cols:256,dpi:96,
+          origin:{x:invalidOrigins.includes(name) ? 0 : -20037508.342789,y:20037508.342789},
+          lods:Array.from({length:15}, (_, level) => ({level,resolution:156543.033928 / 2 ** level}))}}});
+    }
+    assert.equal(operation, "tile");
+    tiles.add([name,z,row,col].join("/"));
+    assert(Object.hasOwn(colors, name));
+    return route.fulfill({contentType:"image/svg+xml",body:
+      '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="' + colors[name] + '"/></svg>'});
+  });
+  await observeLeafletMap(page);
+  await page.exposeFunction("readSyntheticPage", readFeatures ?? (() => ({
+    objectIdFieldName: "OID",
+    features: [{attributes: {OID: 7, NAME: "Site"}, geometry: {x: 100, y: 40}}],
+  })));
+  await page.goto(url + "/tiled.html");
+  return {metadata,tiles};
+}
+
+async function paintedCenter(page, offsetX = 0) {
+  const box = await page.locator("#map").boundingBox();
+  const clip = {x:Math.floor(box.x + box.width/2) + offsetX,y:Math.floor(box.y + box.height/2),width:1,height:1};
+  const png = (await page.screenshot({clip,scale:"css"})).toString("base64");
+  return page.evaluate(async png => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + png;
+    await image.decode();
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(image,0,0);
+    return [...ctx.getImageData(0,0,1,1).data].slice(0,3);
+  }, png);
+}
+
+// A complete 4096-unit clockwise polygon in a single "area" layer of a vector tile.
+const ring = [9,0,0,26,128,64,0,0,128,64,255,63,0,15];
+const polygon = [8,1,24,3,34,ring.length,...ring];
+const area = [10,4,...Buffer.from("area"),18,polygon.length,...polygon,40,128,32,120,2];
+const vectorTile = Buffer.from([26,area.length,...area]);
+
+function tileAddress(zoom, longitude, latitude) {
+  const count = 2 ** zoom;
+  const x = Math.floor((longitude + 180) / 360 * count);
+  const y = Math.floor((1 - Math.asinh(Math.tan(latitude * Math.PI / 180)) / Math.PI) / 2 * count);
+  return "/atlas/VectorTileServer/tile/" + [zoom, y, x].join("/") + ".pbf";
+}
+
+async function openVectorViewer(page, brokenReference = false) {
+  const requests = [];
+  await page.route("https://tiles.example.test/**", async route => {
+    const {pathname,search} = new URL(route.request().url());
+    requests.push(pathname + search);
+    const service = "/atlas/VectorTileServer";
+    if (pathname === service && search === "?f=json") {
+      return route.fulfill({json:{copyrightText:"City survey",tiles:["tile/{z}/{y}/{x}.pbf"],
+        tileInfo:{rows:512,cols:512,spatialReference:{wkid:3857},origin:{x:-20037508.342789,y:20037508.342789},
+          lods:Array.from({length:15},(_,level) => ({level,resolution:78271.516964 / 2 ** level}))}}});
+    }
+    if (pathname === "/styles/background.json" || pathname === "/styles/reference.json") {
+      const reference = pathname.endsWith("reference.json");
+      if (reference && brokenReference) return route.fulfill({status:404,body:""});
+      return route.fulfill({json:{version:8,sources:{survey:{type:"vector",url:".."+service,attribution:reference ? "City labels" : "City base"}},
+        layers:[{id:"area",type:"fill",source:"survey","source-layer":"area",paint:{"fill-color":reference ? "#0000ff" : "#ff0000"}}]}});
+    }
+    const tile = /^\/atlas\/VectorTileServer\/tile\/(\d+)\/\d+\/\d+\.pbf$/.exec(pathname);
+    if (tile) {
+      const zoom = Number(tile[1]);
+      const painted = [tileAddress(zoom,30.5,30.5),tileAddress(zoom,100,40)].includes(pathname);
+      return route.fulfill({contentType:"application/vnd.mapbox-vector-tile",body:painted ? vectorTile : Buffer.alloc(0)});
+    }
+    return route.fulfill({status:404,body:""});
+  });
+  await observeLeafletMap(page);
+  await page.exposeFunction("readSyntheticPage", () => ({objectIdFieldName:"OID",
+    features:[{attributes:{OID:7,NAME:"Site"},geometry:{x:100,y:40}}]}));
+  await page.goto(url + "/vector.html");
+  await page.locator('#map[aria-busy="false"]').waitFor();
+  return requests;
+}
+
+for (const [profile,options] of [["desktop",{viewport:{width:1200,height:800}}],["touch",devices["Pixel 7"]]]) {
+  test("two vector styles paint a shared tile below and above a clickable feature on " + profile, async () => {
+    const page = await browser.newPage(options);
+    try {
+      const requests = await openVectorViewer(page);
+      assert.equal(await page.getByRole("alert").innerText(), "");
+      await page.evaluate(() => window.qualificationMap.setView([40,100],8,{animate:false}));
+      for (const [dx,expected] of [[18,[127,0,128]],[0,[0,40,228]]]) {
+        let rgb;
+        for (let i = 0; i < 30; i++) {
+          rgb = await paintedCenter(page,dx);
+          if (rgb.every((v,c) => Math.abs(v-expected[c]) <= 2)) break;
+        }
+        assert(rgb.every((v,c) => Math.abs(v-expected[c]) <= 2), JSON.stringify({dx,expected,rgb}));
+      }
+      const marker = page.locator('path[data-object-id="7"]');
+      if (options.hasTouch) await marker.tap(); else await marker.click();
+      await page.getByRole("heading",{name:"Site"}).waitFor();
+      const credit = await page.locator(".leaflet-control-attribution").innerText();
+      for (const label of ["City survey","City base","City labels"]) assert.equal(credit.split(label).length - 1,1,credit);
+      for (const path of ["/atlas/VectorTileServer?f=json","/styles/background.json","/styles/reference.json"]) {
+        assert.equal(requests.filter(url => url === path).length,1,path);
+      }
+      // A Leaflet zoom of 8 uses level 7 in this 512-pixel Esri cache.
+      assert(requests.includes(tileAddress(7,100,40)));
+      assert.equal(await page.getByRole("alert").innerText(), "");
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+test("an unavailable reference style is visible to the reviewer",async () => {
+  const page = await browser.newPage();
+  try {
+    const requests = await openVectorViewer(page,true);
+    assert.match(await page.getByRole("alert").innerText(),/Could not display the referenced basemap/);
+    assert(!requests.some(path => path.includes("root.json")));
+    const rgb = await paintedCenter(page,18);
+    assert.deepEqual(rgb,[255,0,0]);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a missing source basemap leaves a visible alert while feature popups remain usable", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.exposeFunction("readSyntheticPage", () => ({
+      objectIdFieldName: "OID",
+      features: [{attributes: {OID: 7, NAME: "Site"}, geometry: {x: 30.5, y: 30.5}}],
+    }));
+    await page.goto(url + "/unsupported.html");
+    await page.locator('#map[aria-busy="false"]').waitFor();
+    const alert = page.getByRole("alert");
+    assert.match(await alert.innerText(), /source basemap/i);
+    assert(await alert.isVisible());
+    await page.locator('path[data-object-id="7"]').click();
+    await page.getByRole("heading", {name: "Site"}).waitFor();
+  } finally {
+    await page.close();
+  }
+});
+
+test("a nonstandard cache origin leaves a visible basemap error", async () => {
+  const page = await browser.newPage();
+  try {
+    const {tiles} = await syntheticTileServices(page, {invalidOrigins:["regional","detail","reference"]});
+    await page.locator('#map[aria-busy="false"]').waitFor();
+    assert.match(await page.getByRole("alert").innerText(), /Could not display the referenced basemap/);
+    assert.equal(tiles.size,0);
+    await page.locator('path[data-object-id="7"]').waitFor({state: "attached"});
+  } finally {
+    await page.close();
+  }
+});
+
+for (const failure of ["basemap", "features"]) {
+  test(failure + " failure keeps the map busy until the other referenced service is initialized", async () => {
+    const page = await browser.newPage();
+    const pending = Promise.withResolvers();
+    try {
+      await syntheticTileServices(page, {
+        invalidOrigins: failure === "basemap" ? ["regional"] : [],
+        readFeatures: failure === "features" ? () => { throw Error("Synthetic query failure"); } : undefined,
+        beforeMetadata: name => name === "reference" ? pending.promise : undefined,
+      });
+      const message = failure === "basemap" ? "Could not display the referenced basemap." : "Could not load map features.";
+      await page.getByRole("alert").getByText(message).waitFor();
+      if (failure === "basemap") await page.locator('path[data-object-id="7"]').waitFor({state:"attached"});
+      assert.equal(await page.locator("#map").getAttribute("aria-busy"), "true");
+      pending.resolve();
+      await page.locator('#map[aria-busy="false"]').waitFor();
+      assert.match(await page.locator(".leaflet-control-attribution").innerText(), /reference survey/);
+      assert((await page.getByRole("alert").innerText()).includes(message));
+    } finally {
+      pending.resolve();
+      await page.close();
+    }
+  });
+}
+
+test("publisher inspection waits for the visible feature layer while background tiles load", async () => {
+  const page = await browser.newPage();
+  try {
+    const view = await page.evaluateHandle(() => ({stationary:true, updating:true}));
+    const layerView = await page.evaluateHandle(() => ({
+      visible:true, visibleAtCurrentScale:true, suspended:false, updating:false,
+    }));
+    await page.waitForFunction(sourceLayerReady, {view, layerView}, {timeout:1500});
+    for (const key of ["visible", "visibleAtCurrentScale", "suspended", "updating"]) {
+      await layerView.evaluate((layer, key) => { layer[key] = !layer[key]; }, key);
+      assert.equal(await page.evaluate(sourceLayerReady, {view, layerView}), false, key);
+      await layerView.evaluate((layer, key) => { layer[key] = !layer[key]; }, key);
+    }
+    await view.evaluate(view => { view.stationary = false; });
+    assert.equal(await page.evaluate(sourceLayerReady, {view, layerView}), false);
+  } finally {
+    await page.close();
+  }
+});
+
+for (const [profile, options] of [["desktop", {viewport: {width: 1200, height: 800}}], ["touch", devices["Pixel 7"]]]) {
+  test("raster basemap switches painted layers and credits on " + profile, async () => {
+    const page = await browser.newPage(options);
+    try {
+      const {metadata,tiles} = await syntheticTileServices(page);
+      await page.locator('#map[aria-busy="false"]').waitFor();
+      for (const [zoom,name,other,expected] of [
+        [5,"regional","detail",[127,0,128]], [8,"detail","regional",[0,127,128]], [5,"regional","detail",[127,0,128]],
+      ]) {
+        await page.evaluate(zoom => { window.qualificationMap.setView([40,100],zoom,{animate:false}); }, zoom);
+        const credit = page.locator(".leaflet-control-attribution");
+        assert((await credit.innerText()).includes(name+" survey"));
+        assert((await credit.innerText()).includes("reference survey"));
+        assert(!(await credit.innerText()).includes(other+" survey"));
+        const rows = 2 ** zoom;
+        const col = Math.floor(280 / 360 * rows);
+        const row = Math.floor((1-Math.asinh(Math.tan(40*Math.PI/180))/Math.PI)/2*rows);
+        for (const layer of [name,"reference"]) {
+          await page.locator('img.leaflet-tile-loaded[src$="/'+layer+'/MapServer/tile/'+zoom+'/'+row+'/'+col+'"]').waitFor();
+          assert(tiles.has([layer,zoom,row,col].join("/")));
+        }
+        // Leaflet fades newly loaded tiles into the view.
+        let rgb;
+        for (let attempt = 0; attempt < 30; attempt++) {
+          rgb = await paintedCenter(page, 18);
+          if (rgb.every((v,i) => Math.abs(v-expected[i]) <= 2)) break;
+        }
+        assert(rgb.every((v,i) => Math.abs(v-expected[i]) <= 2), JSON.stringify({zoom,rgb,expected}));
+        const markerRgb = await paintedCenter(page);
+        assert(markerRgb.every((value, i) => Math.abs(value - [0, 40, 228][i]) <= 2),
+          "Reference tile must paint over the marker: " + JSON.stringify(markerRgb));
+      }
+      const marker = page.locator('path[data-object-id="7"]');
+      if (options.hasTouch) await marker.tap();
+      else await marker.click();
+      await page.getByRole("heading", {name: "Site"}).waitFor();
+      assert.deepEqual(metadata.sort(), ["detail","reference","regional"]);
+      assert.equal(await page.getByRole("alert").innerText(), "");
+    } finally {
+      await page.close();
+    }
+  });
+  test("converted viewer preserves disjoint home and layer views on " + profile, async () => {
+    const page = await browser.newPage(options);
+    const response = Promise.withResolvers();
+    const activate = (control) => options.hasTouch ? control.tap() : control.click();
+    try {
+      await page.exposeFunction("readSyntheticPage", () => response.promise);
+      await observeLeafletMap(page);
+      await page.goto(url);
+      const reveal = page.getByRole("button", {name: "Zoom to show " + layerTitle});
+      await reveal.waitFor();
+      assert.equal(await page.locator("#map").getAttribute("aria-busy"), "true");
+      response.resolve({objectIdFieldName: "OID", features: [{attributes: {OID: 7, NAME: "Site"}, geometry: {x: 0.35, y: -0.25}}]});
+      await page.locator('#map[aria-busy="false"]').waitFor();
+      const marker = page.locator('path[data-object-id="7"]');
+      await marker.waitFor({state: "attached"});
+      assert.equal(await marker.evaluate(markerAtScreenPosition), false);
+      const expected = profile === "desktop" ? {center: [62, 70], zoom: 6.25, chrome: 62} : {center: [69, 78], zoom: 3, chrome: 52};
+      const initial = await page.evaluate(center => {
+        const map = window.qualificationMap;
+        return {
+          centerError: map.project(map.getCenter()).distanceTo(map.project(center)),
+          zoom: map.getZoom(), chrome: innerHeight - map.getSize().y,
+        };
+      }, expected.center);
+      assert(initial.centerError <= 1);
+      assert.equal(initial.zoom, expected.zoom);
+      assert.equal(initial.chrome, expected.chrome);
+      const opening = await readLeafletCamera(page);
+      assert.equal(cameraErrorPixels(opening, await readLeafletCamera(page)), 0);
+      const layers = page.getByRole("button", {name: "Layers", exact: true});
+      await activate(layers);
+      await page.getByRole("checkbox", {name: layerTitle}).waitFor();
+      assert.equal((await readLeafletCamera(page)).height, opening.height);
+      assert(cameraErrorPixels(opening, await readLeafletCamera(page)) <= 2);
+      await activate(layers);
+      assert.equal(await layers.getAttribute("aria-expanded"), "false");
+      await page.evaluate(() => window.qualificationMap.panBy([40, 0], {animate: false}));
+      assert.equal(await marker.evaluate(markerAtScreenPosition), false);
+      assert(Math.abs(cameraErrorPixels(opening, await readLeafletCamera(page)) - 40) < 1);
+      await page.evaluate(() => window.qualificationMap.panBy([-40, 0], {animate: false}));
+      await page.evaluate(() => window.qualificationMap.zoomIn(1, {animate: false}));
+      assert.equal(await marker.evaluate(markerAtScreenPosition), false);
+      assert(cameraErrorPixels(opening, await readLeafletCamera(page)) > 2);
+      await page.evaluate(() => window.qualificationMap.zoomOut(1, {animate: false}));
+      assert(cameraErrorPixels(opening, await readLeafletCamera(page)) <= 2);
+      const viewport = await page.evaluate(() => {
+        const map = window.qualificationMap, container = map.getContainer();
+        const {x, y} = map.getSize();
+        const originalStyle = container.style.cssText;
+        container.style.width = x / 2 + "px";
+        container.style.height = y / 2 + "px";
+        map.invalidateSize({animate: false});
+        map.zoomOut(1, {animate: false});
+        return originalStyle;
+      });
+      assert(cameraErrorPixels(opening, await readLeafletCamera(page)) > 2);
+      await page.evaluate(style => {
+        const map = window.qualificationMap;
+        map.getContainer().style.cssText = style;
+        map.invalidateSize({animate: false});
+        map.zoomIn(1, {animate: false});
+      }, viewport);
+      assert(cameraErrorPixels(opening, await readLeafletCamera(page)) <= 2);
+      await activate(reveal);
+      const offset = await marker.evaluate(element => {
+        const map = window.qualificationMap;
+        const area = map.getContainer().getBoundingClientRect();
+        const marker = element.getBoundingClientRect();
+        return {zoom: map.getZoom(), x: marker.x + marker.width / 2 - area.x - area.width / 2,
+          y: marker.y + marker.height / 2 - area.y - area.height / 2};
+      });
+      assert(Number.isInteger(offset.zoom));
+      const scale = 256 * 2 ** offset.zoom;
+      assert(Math.abs(offset.x - scale * 0.35 / 360) <= 2);
+      assert(Math.abs(offset.y + scale * Math.asinh(Math.tan(-0.25 * Math.PI / 180)) / (2 * Math.PI)) <= 2);
+      await checkPaintedMarker(page, marker);
+      await activate(marker);
+      await page.getByRole("heading", {name: "Site"}).waitFor();
+      await activate(page.locator(".leaflet-popup-close-button"));
+      await activate(page.getByRole("button", {name: "Default extent"}));
+      await page.waitForFunction(zoom => window.qualificationMap.getZoom() === zoom && !document.querySelector("#map").classList.contains("leaflet-zoom-anim"), expected.zoom, {timeout: 5000});
+      const restored = await readLeafletCamera(page);
+      assert(cameraErrorPixels(opening, restored) <= 2, JSON.stringify({opening, restored}));
+      assert.equal(await marker.evaluate(markerAtScreenPosition), false);
+    } finally {
+      response.resolve({features: []});
+      await page.close();
+    }
+  });
+}

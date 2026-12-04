@@ -1,12 +1,14 @@
-"""Materialize a Portal Embed viewer from its public, declarative Web Map."""
+"""Materialize supported Portal viewers from their public map and layer metadata."""
 
 import html
 import json
 import math
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
+from .contracts import MigrationError
 from .published_metadata import read_json
+from .services.geoservices_rest import _safe_url
 
 _OPTIONS = set(
     "webmap extent home zoom previewImage scale search searchextent legend disable_scroll theme".split()
@@ -112,6 +114,36 @@ def overlay(layer):
     }
 
 
+def _embed_extent(query, data, meta):
+    if "extent" in query:
+        extent = list(map(float, query["extent"][0].split(",")))
+    elif "viewpoint" in data.get("initialState", {}):
+        viewpoint = data["initialState"]["viewpoint"]
+        if (
+            viewpoint.get("rotation", 0) != 0
+            or viewpoint.get("scale", 0) != 0
+            or "camera" in viewpoint
+        ):
+            raise ValueError
+        geometry = viewpoint["targetGeometry"]
+        reference = geometry.get("spatialReference") or data["spatialReference"]
+        return _geographic_extent(
+            [geometry[k] for k in ("xmin", "ymin", "xmax", "ymax")],
+            reference.get("latestWkid") or reference.get("wkid"),
+        )
+    else:
+        (west, south), (east, north) = meta["extent"]
+        extent = [west, south, east, north]
+    west, south, east, north = extent
+    if not (
+        all(math.isfinite(v) for v in extent)
+        and -180 <= west < east <= 180
+        and -90 < south < north < 90
+    ):
+        raise ValueError
+    return extent
+
+
 def materialize_embed(url, item, root):
     query = parse_qs(urlsplit(url).query, keep_blank_values=True)
     if (
@@ -132,18 +164,8 @@ def materialize_embed(url, item, root):
         layers = [overlay(layer) for layer in data["operationalLayers"]]
         if not layers or len({layer["title"] for layer in layers}) != len(layers):
             return False
-        extent = (
-            list(map(float, query["extent"][0].split(",")))
-            if "extent" in query
-            else [*meta["extent"][0], *meta["extent"][1]]
-        )
-        west, south, east, north = extent
-        if not (
-            all(math.isfinite(x) for x in extent)
-            and -180 <= west < east <= 180
-            and -90 < south < north < 90
-        ):
-            return False
+        extent = _embed_extent(query, data, meta)
+        basemap = viewer_basemap_layers(data)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError):
         # Keep the import plan available for unsupported viewers.
         return False
@@ -157,13 +179,304 @@ def materialize_embed(url, item, root):
         "scroll": query.get("disable_scroll", ["false"])[0].lower() != "true",
         "legend": query.get("legend", ["false"])[0].lower() == "true",
     }
+    if basemap is None:
+        config["unsupportedBasemap"] = True
+    elif basemap:
+        config["basemapLayers"] = basemap
+    write_viewer(root, url, config)
+    return True
+
+
+def _geographic_extent(values, wkid):
+    if len(values) != 4 or any(
+        type(v) not in (int, float) or not math.isfinite(v) for v in values
+    ):
+        raise ValueError
+    west, south, east, north = values
+    if wkid in (3857, 102100, 102113, 900913):
+        if max(map(abs, values)) > 20037508.35:
+            raise ValueError
+        west, east = [math.degrees(v / 6378137) for v in (west, east)]
+        south, north = [
+            math.degrees(math.atan(math.sinh(v / 6378137))) for v in (south, north)
+        ]
+    elif wkid != 4326:
+        raise ValueError
+    if not (-180 <= west < east <= 180 and -85.05113 <= south < north <= 85.05113):
+        raise ValueError
+    return [west, south, east, north]
+
+
+def _layer_extent(leaf):
+    extent = leaf["extent"]
+    sr = extent.get("spatialReference") or leaf["spatialReference"]
+    return _geographic_extent(
+        [extent[k] for k in ("xmin", "ymin", "xmax", "ymax")],
+        sr.get("latestWkid") or sr.get("wkid"),
+    )
+
+
+def _viewer_extent(item, bounds, holds):
+    item_extent = item.get("extent")
+    if item_extent:
+        try:
+            (west, south), (east, north) = item_extent
+            wkid = item.get("spatialReference")
+            if isinstance(wkid, dict):
+                wkid = wkid.get("latestWkid") or wkid.get("wkid")
+            if isinstance(wkid, str) and re.fullmatch(r"[0-9]{1,8}", wkid):
+                wkid = int(wkid)
+            for candidate in (4326, wkid):
+                try:
+                    return _geographic_extent([west, south, east, north], candidate)
+                except ValueError:
+                    continue
+        except (TypeError, ValueError):
+            pass
+    holds.add(
+        "Review the initial view. The published layer extent replaces an unusable Portal item extent."
+    )
+    return bounds
+
+
+def viewer_basemap_layers(document):
+    """Keep only basemaps the native viewer can render completely, in publisher order."""
+    basemap = document.get("baseMap", {})
+    if not isinstance(basemap, dict) or set(basemap) - {"baseMapLayers", "title"}:
+        return None
+    entries = basemap.get("baseMapLayers", [])
+    if not isinstance(entries, list):
+        return None
+    layers = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return None
+        vector = entry.get("layerType") == "VectorTileLayer"
+        if not vector and entry.get("layerType") != "ArcGISTiledMapServiceLayer":
+            return None
+        behavior = {"minScale", "maxScale", "opacity", "visibility", "isReference"}
+        endpoints = {"url": "/vectortileserver" if vector else "/mapserver"}
+        if vector:
+            endpoints["styleUrl"] = ".json"
+        if set(entry) - behavior - endpoints.keys() - {"id", "itemId", "layerType", "title"}:
+            return None
+        layer = {}
+        for key, suffix in endpoints.items():
+            if not isinstance(entry.get(key), str):
+                return None
+            try:
+                url = _safe_url(entry[key], protect_transport=True)
+            except (MigrationError, ValueError):
+                return None
+            if not url.startswith("https://") or not url.lower().endswith(suffix) or ";" in unquote(urlsplit(url).path):
+                return None
+            layer[key] = url
+        for key in ("minScale", "maxScale", "opacity"):
+            number = entry.get(key, 0)
+            if type(number) not in (int, float) or not math.isfinite(number) or number < 0:
+                return None
+        if entry.get("opacity", 1) > 1 or any(
+            type(entry.get(key, False)) is not bool for key in ("visibility", "isReference")
+        ):
+            return None
+        layers.append({**layer, **{key: entry[key] for key in behavior if key in entry}})
+    return layers
+
+
+def materialize_layer_viewer(url, source, item, data, leaf, root):
+    """Return review holds for a supported single-layer Map Viewer, or leave the checkout empty."""
+    holds = set()
+    try:
+        if (
+            leaf["type"] != "Feature Layer"
+            or leaf["geometryType"] != "esriGeometryPoint"
+        ):
+            return None
+        saved_map = item.get("type") == "Web Map"
+        basemap = viewer_basemap_layers(data) if saved_map else []
+        if saved_map:
+            if (
+                set(data) - {"operationalLayers", "initialState", "spatialReference", "version", "authoringApp", "authoringAppVersion", "baseMap"}
+                or set(data.get("initialState", {})) - {"viewpoint"}
+                or basemap is None
+                or len(data["operationalLayers"]) != 1
+            ):
+                return None
+            layer = data["operationalLayers"][0]
+            if (
+                set(layer) - {"id", "layerType", "url", "title", "layerDefinition", "popupInfo", "visibility", "minScale", "maxScale", "opacity"}
+                or layer["layerType"] != "ArcGISFeatureLayer"
+                or layer["url"].rstrip("/") != source
+                or layer.get("opacity", 1) != 1
+            ):
+                return None
+        else:
+            if set(data) != {"layers"} or len(data["layers"]) != 1:
+                return None
+            layer = data["layers"][0]
+            if set(layer) - {"id", "layerDefinition", "popupInfo", "title"} or layer[
+                "id"
+            ] != int(source.rsplit("/", 1)[1]):
+                return None
+        definition = layer.get("layerDefinition", {})
+        if set(definition) - {
+            "drawingInfo",
+            "defaultVisibility",
+            "definitionExpression",
+            "minScale",
+            "maxScale",
+        }:
+            return None
+        drawing = definition.get("drawingInfo", leaf.get("drawingInfo"))
+        renderer = drawing["renderer"]
+        if (
+            drawing.get("labelingInfo")
+            or drawing.get("transparency")
+            or leaf.get("timeInfo")
+            or renderer["type"] != "simple"
+            or renderer.get("visualVariables")
+            or renderer.get("rotationExpression")
+        ):
+            return None
+        if renderer["symbol"]["type"] == "esriPMS":
+            # The source may only license the data. Never embed publisher artwork.
+            drawing = {
+                "renderer": {
+                    "type": "simple",
+                    "symbol": {
+                        "type": "esriSMS",
+                        "style": "esriSMSCircle",
+                        "size": 9,
+                        "color": [42, 106, 148, 255],
+                        "outline": {
+                            "type": "esriSLS",
+                            "style": "esriSLSSolid",
+                            "width": 1,
+                            "color": [16, 46, 66, 255],
+                        },
+                    },
+                }
+            }
+            holds.add(
+                "Review the point symbol. The viewer uses a circle in place of publisher artwork."
+            )
+        fields = {field["name"]: field for field in leaf["fields"]}
+        popup = dict(layer["popupInfo"])
+        if popup.get("showAttachments") and leaf.get("hasAttachments") is not False:
+            return None
+        popup.pop("showAttachments", None)
+        description_field = None
+        if popup.get("description"):
+            match = re.fullmatch(r"\{([A-Za-z_][\w]*)\}", popup["description"])
+            if (
+                not match
+                or fields.get(match[1], {}).get("type") != "esriFieldTypeString"
+                or popup.get("popupElements")
+            ):
+                return None
+            description_field = match[1]
+            popup.update(description="", fieldInfos=[])
+        if any(
+            fields.get(k, {}).get("type") != "esriFieldTypeString"
+            for k in re.findall(r"\{([^{}]+)\}", popup["title"])
+        ):
+            return None
+        predicates = [
+            v
+            for v in (
+                leaf.get("definitionExpression"),
+                definition.get("definitionExpression"),
+            )
+            if v
+        ]
+        spec = overlay(
+            {
+                "layerType": "ArcGISFeatureLayer",
+                "url": source,
+                "title": layer.get("title") or leaf["name"],
+                "popupInfo": popup,
+                "visibility": layer.get(
+                    "visibility", definition.get("defaultVisibility", leaf.get("defaultVisibility", True))
+                ),
+                "layerDefinition": {
+                    "drawingInfo": drawing,
+                    "definitionExpression": " AND ".join(f"({v})" for v in predicates),
+                },
+            }
+        )
+        # Raw gRPC values do not express subtype domains or the viewer's date formatting.
+        referenced = {k for k, _ in spec["fields"]} | set(re.findall(r"\{([^{}]+)\}", popup["title"]))
+        if description_field:
+            referenced.add(description_field)
+        subtype_domains = {k for subtype in leaf.get("types") or [] for k in subtype.get("domains") or {}}
+        if any(
+            k not in fields or fields[k].get("domain") or k in subtype_domains
+            or k == leaf.get("typeIdField")
+            or fields[k]["type"] in {"esriFieldTypeDate", "esriFieldTypeDateOnly", "esriFieldTypeTimeOnly", "esriFieldTypeTimestampOffset"}
+            for k in referenced
+        ):
+            return None
+        elements = popup.get("popupElements")
+        infos = (elements[0] if elements else popup)["fieldInfos"]
+        labels = {info["fieldName"]: info.get("label") for info in infos if info.get("visible", True)}
+        for pair in spec["fields"]:
+            name = pair[0]
+            pair[1] = labels[name] or fields[name].get("alias") or name
+        if description_field:
+            spec["descriptionField"] = description_field
+        for key in ("minScale", "maxScale"):
+            scale = layer.get(key, definition.get(key, leaf.get(key, 0)))
+            if type(scale) not in (int, float) or not math.isfinite(scale) or scale < 0:
+                return None
+            spec[key] = scale
+        if spec["minScale"] or spec["maxScale"]:
+            minimum = max(0, math.ceil(math.log2(591657527.591555 / spec["minScale"]))) if spec["minScale"] else 0
+            maximum = min(22, math.floor(math.log2(591657527.591555 / spec["maxScale"]))) if spec["maxScale"] else 22
+            if minimum > maximum:
+                return None
+        if not isinstance(item.get("title"), str) or not item["title"]:
+            return None
+        bounds = _layer_extent(leaf)
+        spec["extent"] = bounds
+        config = {
+            "title": item["title"],
+            "layers": [spec],
+            **({"basemapLayers": basemap} if basemap else {}),
+            "extent": _embed_extent({}, data, item) if saved_map else _viewer_extent(item, bounds, holds),
+            "credit": item.get("accessInformation") or leaf.get("copyrightText") or "",
+            "zoom": True,
+            "home": True,
+            "scroll": True,
+            "legend": True,
+        }
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+        return None
+    write_viewer_manifest(root)
+    write_viewer(root, url, config)
+    return holds
+
+
+def write_viewer_manifest(root):
+    (root / "package.json").write_text(
+        json.dumps(
+            {
+                "private": True,
+                "type": "module",
+                "scripts": {"build": "vite build --target esnext"},
+                "devDependencies": {"vite": "7.2.0"},
+            }
+        )
+    )
+
+
+def write_viewer(root, url, config):
     payload = json.dumps(config, sort_keys=True, allow_nan=False).replace(
         "<", r"\u003c"
     )
     (root / "index.html").write_text(
         '<!doctype html><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1"><title>'
-        + html.escape(meta["title"])
+        + html.escape(config["title"])
         + "</title><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}</style>"
         '<iframe title="Source map" src="'
         + html.escape(url, quote=True)
@@ -172,4 +485,3 @@ def materialize_embed(url, item, root):
         + payload
         + "</script>\n"
     )
-    return True

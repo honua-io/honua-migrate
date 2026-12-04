@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
-import { chromium } from "playwright-core";
+import { chromium, devices } from "playwright-core";
 import { checkPaintedMarker } from "../scripts/marker-paint.cjs";
-import { checkGardenMarkers, gardenMember, gardenPredicates } from "../scripts/municipal-browser.mjs";
+import { checkGardenMarkers, checkPublishedMarkers, gardenMember, gardenPredicates } from "../scripts/municipal-browser.mjs";
 import { baselineDigest, sha256, validateInputs, verifyImportedApp } from "../scripts/verify-imported-app.mjs";
 
 let browser;
@@ -61,6 +61,31 @@ test("garden proof rejects displaced and unpainted unsampled features, including
     assert.equal(await page.locator("[data-proof-group]").count(), 0);
   } finally { await page.close(); }
 });
+
+for (const [profile, options] of [["desktop", {}], ["touch", devices["Pixel 7"]]]) {
+  test("single-layer proof detects a displaced or unpainted second marker on " + profile, async () => {
+    const page = await browser.newPage({...options, viewport:{width:320,height:320}});
+    const pointCamera = {title:"Synthetic points", extent:{xmin:-90, ymin:-45, xmax:90, ymax:45, spatialReference:{wkid:4326}}};
+    const pointRows = {"1":{xy:[0,0]}, "2":{xy:[45,0]}};
+    try {
+      await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>*{margin:0}</style><svg id="map" width="320" height="320">
+        <path data-overlay="Synthetic points" data-object-id="1" d="M155 155h10v10h-10z"/>
+        <path data-overlay="Synthetic points" data-object-id="2" d="M219 155h10v10h-10z"/></svg>`);
+      const second = page.locator('[data-object-id="2"]');
+      const verify = () => checkPublishedMarkers(page, {pointCamera, pointRows}, button => options.hasTouch ? button.tap() : button.click());
+      assert.equal(await verify(), 2);
+      for (const dx of [70, 5000]) {
+        await second.evaluate((el, x) => el.setAttribute("transform", "translate(" + x + ")"), dx);
+        await assert.rejects(verify, /projected publisher coordinates/);
+      }
+      await second.evaluate(el => { el.removeAttribute("transform"); el.style.opacity = "0"; });
+      await assert.rejects(verify, /visibly paint/);
+      await second.evaluate(el => { el.style.opacity = "1"; el.dataset.objectId = "9"; });
+      await assert.rejects(verify, /no corresponding marker/);
+    } finally { await page.close(); }
+  });
+}
 
 test("garden proof checks initial paint and waits for an animated zoom and restoration", async () => {
   const page = await browser.newPage({viewport:{width:512,height:512}});

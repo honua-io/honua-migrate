@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
-import { convertEmbeddedMap } from "./embedded-map.js";
+import { boundLayerViewer, convertEmbeddedMap } from "./embedded-map.js";
 import { convertLeafletPage } from "./leaflet-page.js";
 import {
   applyJsMigration,
@@ -10,6 +10,7 @@ import {
   HONUA_COMPAT_BUNDLER_WORKAROUND_DEPENDENCIES,
   planJsMigration,
 } from "./pipeline.js";
+import { observeViewerCamera, type ViewerObservation } from "./viewer-camera.js";
 
 interface Binding {
   serviceId: string;
@@ -17,6 +18,7 @@ interface Binding {
   layerId: number;
 }
 interface AppPreview {
+  observeLayerViewer?: boolean;
   root: string;
   mode: "honua-native" | "honua-compat";
   target: string;
@@ -272,7 +274,28 @@ function compatUrls(source: ts.SourceFile, checker: ts.TypeChecker, request: App
   return editText(source, edits);
 }
 
-export function previewBoundApp(request: AppPreview) {
+export async function previewAppWithBrowser(request: AppPreview) {
+  if (request.mode === "honua-native" && request.observeLayerViewer === true) {
+    const file = path.join(request.root, "index.html");
+    if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+      const viewer = boundLayerViewer(fs.readFileSync(file, "utf8"), request.bindings);
+      if (viewer) {
+        let observation: ViewerObservation | undefined;
+        try {
+          observation = await observeViewerCamera(viewer);
+        } catch {
+          // The public viewer or its browser may be unavailable. Keep this reviewable.
+        }
+        const result = previewBoundApp(request, observation);
+        if (!observation) result.holds.push("Verify the source viewer's desktop and mobile opening views.");
+        return result;
+      }
+    }
+  }
+  return previewBoundApp(request);
+}
+
+export function previewBoundApp(request: AppPreview, observation?: ViewerObservation) {
   if (
     !["honua-compat", "honua-native"].includes(request.mode) ||
     !request.bindings ||
@@ -328,15 +351,17 @@ export function previewBoundApp(request: AppPreview) {
     }
     let convertedLeaflet = false;
     let convertedEmbed = false;
+    let vectorBasemap = false;
     if (request.mode === "honua-native") {
       for (const [name, html] of original) {
         if (!name.endsWith(".html")) continue;
-        const embed = convertEmbeddedMap(html, request.target, request.bindings);
+        const embed = convertEmbeddedMap(html, request.target, request.bindings, observation);
         if (embed !== undefined) {
-          fs.writeFileSync(path.join(stage, name), embed);
+          fs.writeFileSync(path.join(stage, name), embed.html);
           changed = true;
           convertedEmbed = true;
-          holds.add("Review the hosting page, original Embed basemap, labels, search and viewer configuration.");
+          vectorBasemap ||= embed.vectorBasemap;
+          holds.add("Review the hosting page, original basemap, labels, search and viewer configuration.");
           continue;
         }
         const converted = convertLeafletPage(html, request.target, request.bindings);
@@ -401,6 +426,7 @@ export function previewBoundApp(request: AppPreview) {
         for (const [name, version] of Object.entries({
           "@honua/sdk": nativeSdkVersion,
           ...(convertedEmbed ? { leaflet: "1.9.4" } : {}),
+          ...(vectorBasemap ? { "maplibre-gl": "6.4.1", "@maplibre/maplibre-gl-leaflet": "0.1.4" } : {}),
           ...(convertedLeaflet ? { "@terraformer/arcgis": "2.2.2" } : {}),
           ...HONUA_COMPAT_BUNDLER_WORKAROUND_DEPENDENCIES,
         })) {

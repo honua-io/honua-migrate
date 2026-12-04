@@ -5,7 +5,7 @@ import path from "node:path";
 import type { WebMapJson } from "@honua/sdk/webmap";
 import { parseWebMap } from "@honua/sdk/webmap";
 import { stringifyArtifact } from "./artifact-safety.js";
-import { previewBoundApp } from "./bound-app.js";
+import { previewAppWithBrowser } from "./bound-app.js";
 import {
   type CodemodMetricsByKind,
   type CodemodTarget,
@@ -272,7 +272,7 @@ const boundPreview = process.argv[2] === "app-preview";
 const parsed = boundPreview ? undefined : parseArgs(process.argv.slice(2));
 if (boundPreview) {
   try {
-    process.stdout.write(JSON.stringify(previewBoundApp(JSON.parse(fs.readFileSync(0, "utf8")))));
+    process.stdout.write(JSON.stringify(await previewAppWithBrowser(JSON.parse(fs.readFileSync(0, "utf8")))));
   } catch {
     process.stderr.write("Unable to generate the app preview. Check the source and layer bindings.\n");
     process.exitCode = 1;

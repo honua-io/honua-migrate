@@ -345,6 +345,62 @@ def field_differences(source: list, target: list) -> dict[str, Any]:
 
 _DIMENSION_FLAGS = frozenset({"hasZ", "hasM"})
 
+_SPATIAL_PATHS = {
+    "service.spatialReference",
+    "service.fullExtent",
+    "service.initialExtent",
+    "layer.spatialReference",
+    "layer.sourceSpatialReference",
+    "layer.extent",
+}
+_REFERENCE_KEYS = frozenset(
+    "wkid latestWkid vcsWkid latestVcsWkid wkt wkt2 xyTolerance zTolerance "
+    "mTolerance falseX falseY xyUnits falseZ zUnits falseM mUnits".split()
+)
+_EXTENT_KEYS = frozenset(
+    "xmin ymin xmax ymax zmin zmax mmin mmax spatialReference".split()
+)
+
+
+def _spatial_differences(source: dict, target: dict, gaps: list[str]) -> dict:
+    """Describe spatial gaps using public schema keys and counts only."""
+    result = {}
+    for path in sorted(_SPATIAL_PATHS.intersection(gaps)):
+        scope, key = path.split(".")
+        left, right = source[scope][key], target[scope].get(key)
+        if key not in target[scope]:
+            result[path] = {"missing": {"value": 1}}
+            continue
+        if not isinstance(left, dict) or not isinstance(right, dict):
+            result[path] = {"different": {"value": 1}}
+            continue
+
+        counts: dict[str, Counter[str]] = defaultdict(Counter)
+
+        def compare_fields(original, published, allowed, prefix=""):
+            for name, value in original.items():
+                if _preserved({name: value}, published):
+                    continue
+                label = prefix + (name if name in allowed else "other")
+                actual = published.get(name)
+                if (
+                    name == "spatialReference"
+                    and name in allowed
+                    and isinstance(value, dict)
+                    and isinstance(actual, dict)
+                ):
+                    compare_fields(value, actual, _REFERENCE_KEYS, label + ".")
+                else:
+                    counts["different" if name in published else "missing"][label] += 1
+
+        allowed = _REFERENCE_KEYS if key.endswith("Reference") else _EXTENT_KEYS
+        compare_fields(left, right, allowed)
+        result[path] = {
+            kind: dict(sorted(fields.items()))
+            for kind, fields in sorted(counts.items())
+        }
+    return result
+
 
 def metadata_gaps(source: dict, target: dict) -> list[str]:
     gaps = []
@@ -440,32 +496,50 @@ def read_discovery(client, path):
     return data if isinstance(data, dict) else {}
 
 
-def dedicated_storage_layer_id(discovery, service, layer_id):
-    # A verified FeatureServer index is local to its service. The layer authoring
-    # endpoints instead address storage IDs shared across the server.
+def publication_storage_id(
+    discovery, service, layer_id, *, dedicated, single_public_layer
+):
+    """Resolve a service-local index and optionally verify the full scope of a write."""
     impacts = discovery.get("affectedPublications")
     if not isinstance(impacts, list) or not impacts:
         return None
     storage_ids: set[int] = set()
     found = False
     for row in impacts:
-        if (
-            not isinstance(row, dict)
-            or row.get("serviceName") != service
-            or not isinstance(row.get("identifier"), str)
-            or type(row.get("previewStorageLayerId")) is not int
-            or row["previewStorageLayerId"] < 0
-        ):
+        if not isinstance(row, dict) or row.get("serviceName") != service:
             return None
-        storage_ids.add(row["previewStorageLayerId"])
-        if row["identifier"] == str(layer_id):
-            found = True
+        if "isFeatureServerLayer" not in row and "layerIndex" not in row:
+            # Old discovery responses collapse protocol identifiers and numeric indices.
+            if (
+                len(impacts) != 1
+                or not single_public_layer
+                or row.get("identifier") != str(layer_id)
+            ):
+                return None
+            matches = True
+        else:
+            feature = row.get("isFeatureServerLayer")
+            index = row.get("layerIndex")
+            if type(feature) is not bool or "layerIndex" not in row:
+                return None
+            if index is not None and (type(index) is not int or index < 0):
+                return None
+            matches = feature and index == layer_id
+            if dedicated and not matches and (feature or index not in (None, layer_id)):
+                return None
+        if not matches and not dedicated:
+            continue
+        found |= matches
+        storage = row.get("previewStorageLayerId")
+        if type(storage) is not int or storage < 0:
+            return None
+        storage_ids.add(storage)
     if found and len(storage_ids) == 1:
         return next(iter(storage_ids))
     return None
 
 
-def apply_service_description(client, path, discovery, value):
+def apply_service_description(client, path, discovery, value) -> bool:
     if (
         not isinstance(value, str)
         or not isinstance(discovery.get("etag"), str)
@@ -474,7 +548,7 @@ def apply_service_description(client, path, discovery, value):
         or not all(isinstance(word, str) for word in discovery["keywords"])
         or not (discovery.get("title") is None or isinstance(discovery["title"], str))
     ):
-        return
+        return False
     try:
         client.request(
             "PUT",
@@ -488,20 +562,27 @@ def apply_service_description(client, path, discovery, value):
         )
     except MigrationError:
         pass  # A concurrent edit or older endpoint leaves the public gap open.
+    return True
 
 
-def apply_layer_metadata(client, service_path, layer_id, storage, layer, gaps):
-    if "layer.copyrightText" in gaps and isinstance(layer.get("copyrightText"), str):
-        try:
-            client.request(
-                "PUT",
-                f"{service_path}/layers/{layer_id}/metadata",
-                payload={"attribution": layer["copyrightText"]},
-            )
-        except MigrationError:
-            pass
+def apply_layer_metadata(client, service_path, layer_id, storage, layer, gaps) -> bool:
     if storage is None:
-        return
+        return False
+    attempted = False
+
+    def put(path, payload):
+        nonlocal attempted
+        attempted = True
+        try:
+            client.request("PUT", path, payload=payload)
+        except MigrationError:
+            pass  # A lost response can follow a committed write. Verify it publicly.
+
+    if "layer.copyrightText" in gaps and isinstance(layer.get("copyrightText"), str):
+        put(
+            f"{service_path}/layers/{layer_id}/metadata",
+            {"attribution": layer["copyrightText"]},
+        )
     prefix = f"/api/v1/admin/metadata/layers/{storage}"
     display = {
         key: layer[key]
@@ -511,25 +592,22 @@ def apply_layer_metadata(client, service_path, layer_id, storage, layer, gaps):
     if display.get("displayField") == "":
         display["suppressDisplayField"] = True
     if display:
-        try:
-            client.request("PUT", prefix + "/display", payload=display)
-        except MigrationError:
-            pass  # Read back from the public layer even on older targets.
+        put(prefix + "/display", display)
     for name in STYLE_PROPERTIES:
         if name == "copyrightText" or f"layer.{name}" not in gaps:
             continue
-        try:
-            if name == "fields":
-                path = prefix + "/fields"
+        if name == "fields":
+            path = prefix + "/fields"
+            try:
                 updates = field_updates(client, path, layer["fields"])
-                if updates:
-                    client.request("PUT", path, payload={"fields": updates})
-            elif isinstance(layer[name], dict) and layer[name]:
-                endpoint = "drawing-info" if name == "drawingInfo" else "popup-info"
-                client.request("PUT", f"{prefix}/{endpoint}", payload=layer[name])
-        except MigrationError:
-            # Older servers may lack an endpoint. Public readback determines fidelity.
-            continue
+            except MigrationError:
+                continue
+            if updates:
+                put(path, {"fields": updates})
+        elif isinstance(layer[name], dict) and layer[name]:
+            endpoint = "drawing-info" if name == "drawingInfo" else "popup-info"
+            put(f"{prefix}/{endpoint}", layer[name])
+    return attempted
 
 
 def public_service_path(target: str, service: str, layer_id: int) -> str:
@@ -630,9 +708,10 @@ def review_publications(
                 else service_id
             )
             dest = f"{_safe_url(target, protect_transport=True)}/rest/services/{public_path}/FeatureServer/{binding['layerId']}"
-            published = _publication_description(
-                *published_layer(dest, {"X-API-Key": key} if key else None)
+            target_service, target_layer = published_layer(
+                dest, {"X-API-Key": key} if key else None
             )
+            published = _publication_description(target_service, target_layer)
             gaps_before = metadata_gaps(source, published)
             layer_writes = [
                 f"layer.{name}" for name in properties if f"layer.{name}" in gaps_before
@@ -642,39 +721,71 @@ def review_publications(
                 and "service.serviceDescription" in gaps_before
                 and service_counts[binding["serviceId"]] == 1
             )
-            if apply and key and (layer_writes or write_description):
+            if (
+                apply
+                and key
+                and published["service"]["layerMembership"]
+                and (layer_writes or write_description)
+            ):
+                single_public_layer = (
+                    sum(
+                        len(target_service.get(kind, []))
+                        for kind in ("layers", "tables")
+                    )
+                    == 1
+                )
                 client = GeoServicesClient(target, key, retries=0)
                 with client.session:
                     client.session.trust_env = False
                     service_path = f"/api/v1/admin/services/{service_id}"
                     discovery_path = service_path + "/discovery"
                     discovery = read_discovery(client, discovery_path)
-                    storage = dedicated_storage_layer_id(
-                        discovery, binding["serviceId"], binding["layerId"]
-                    )
-                    if write_description and storage is not None:
-                        apply_service_description(
+                    service, layer_id = binding["serviceId"], binding["layerId"]
+                    service_write_attempted = False
+                    if (
+                        write_description
+                        and single_public_layer
+                        and publication_storage_id(
+                            discovery,
+                            service,
+                            layer_id,
+                            dedicated=True,
+                            single_public_layer=single_public_layer,
+                        )
+                        is not None
+                    ):
+                        service_write_attempted = apply_service_description(
                             client,
                             discovery_path,
                             discovery,
                             source["service"]["serviceDescription"],
                         )
-                    if storage is not None and any(
-                        gap != "layer.copyrightText" for gap in layer_writes
-                    ):
-                        # Discovery on the service lists only that service's publications.
-                        # Check the resource too before changing its other presentations.
+                    storage = None
+                    if layer_writes:
+                        storage = publication_storage_id(
+                            discovery,
+                            service,
+                            layer_id,
+                            dedicated=False,
+                            single_public_layer=single_public_layer,
+                        )
+                    if storage is not None:
+                        # Siblings on other datasets do not share this resource's settings.
                         resource = read_discovery(
                             client, f"/api/v1/admin/metadata/layers/{storage}/discovery"
                         )
                         if (
-                            dedicated_storage_layer_id(
-                                resource, binding["serviceId"], binding["layerId"]
+                            publication_storage_id(
+                                resource,
+                                service,
+                                layer_id,
+                                dedicated=True,
+                                single_public_layer=single_public_layer,
                             )
                             != storage
                         ):
                             storage = None
-                    apply_layer_metadata(
+                    layer_write_attempted = apply_layer_metadata(
                         client,
                         service_path,
                         binding["layerId"],
@@ -682,9 +793,10 @@ def review_publications(
                         source["layer"],
                         layer_writes,
                     )
-                published = _publication_description(
-                    *published_layer(dest, {"X-API-Key": key})
-                )
+                if service_write_attempted or layer_write_attempted:
+                    published = _publication_description(
+                        *published_layer(dest, {"X-API-Key": key})
+                    )
             entry["gaps"] = metadata_gaps(source, published)
             if (
                 "layer.fields" in entry["gaps"]
@@ -695,6 +807,9 @@ def review_publications(
                     source["layer"]["fields"], published["layer"]["fields"]
                 )
             if entry["gaps"]:
+                spatial = _spatial_differences(source, published, entry["gaps"])
+                if spatial:
+                    entry["spatialDifferences"] = spatial
                 entry["targetValues"] = {
                     path: published[scope].get(name)
                     for path in entry["gaps"]

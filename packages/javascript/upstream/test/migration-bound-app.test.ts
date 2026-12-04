@@ -138,7 +138,13 @@ it("retains ArcGIS core when another ArcGIS package can need it", () => {
   expect(result.holds.join(" ")).toContain("package.json");
 });
 
-it.each(["", '<meta name="viewport" content="width=device-width,initial-scale=1">'])("binds the complete Embed shell with all overlay bindings (%s)", (viewport) => {
+it.each([
+  ["Embed/index.html?webmap=", ""],
+  ["Embed/index.html?webmap=", '<meta name="viewport" content="width=device-width,initial-scale=1">'],
+  ["mapviewer/index.html?layers=", '<meta name="viewport" content="width=device-width,initial-scale=1">'],
+  ["mapviewer/index.html?webmap=", '<meta name="viewport" content="width=device-width,initial-scale=1">'],
+  ["mapviewer/?webmap=", ""],
+])("binds the complete hosted viewer shell with all overlay bindings (%s)", (viewer, viewport) => {
   const layers = ["category=1", "category=2"].map((where, i) => ({
     source: url,
     title: `Group ${i}`,
@@ -148,7 +154,7 @@ it.each(["", '<meta name="viewport" content="width=device-width,initial-scale=1"
   const html =
     `<!doctype html><meta charset="utf-8">${viewport}<title>City sites</title>` +
     "<style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}</style>" +
-    '<iframe title="Source map" src="https://city.maps.arcgis.com/apps/Embed/index.html?webmap=0123456789abcdef0123456789abcdef"></iframe>\n' +
+    `<iframe title="Source map" src="https://city.maps.arcgis.com/apps/${viewer}0123456789abcdef0123456789abcdef"></iframe>\n` +
     '<script type="application/json" id="honua-embed-map">' +
     JSON.stringify({ layers }) +
     "</script>\n";
@@ -166,7 +172,9 @@ it.each(["", '<meta name="viewport" content="width=device-width,initial-scale=1"
   expect(added).toContain("category=2");
   expect(added).not.toContain(url);
   expect(holds.join(" ")).toContain("basemap");
-  for (const unsupported of [`${html}<footer>Other UI</footer>`, html.replace(url, `${url}0`)]) {
+  const unsupportedPages = [`${html}<footer>Other UI</footer>`, html.replace(url, `${url}0`)];
+  if (viewer.startsWith("mapviewer/")) unsupportedPages.push(html.replace('"></iframe>', '&amp;other=1"></iframe>'));
+  for (const unsupported of unsupportedPages) {
     fs.writeFileSync(file, unsupported);
     expect(run("").patch).not.toContain("const config = ");
   }

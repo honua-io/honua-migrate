@@ -43,6 +43,10 @@ def test_reviewed_plan_binds_deployment_and_webmap(tmp_path, monkeypatch):
         {"url": "https://tiles.example/map?token=secret"},
         {"url": "https://tiles.example/map;token=secret/tiles"},
         {"styleUrl": "https://styles.example/map%3btoken=secret"},
+        {"layerType": "WebTiledLayer", "templateUrl": "https://tiles.example/{level}/{col}/{row}.png",
+         "visibility": False, "isReference": True, "opacity": 0, "minScale": 12000, "maxScale": 0},
+        {"templateUrl": "https://tiles.example/{level}?token=secret", "visibility": "false",
+         "isReference": 0, "minScale": True, "maxScale": -1, "opacity": 2},
     ]
     docs = {
         f"content/items/{MAP}": {"type": "Web Map"},
@@ -75,10 +79,13 @@ def test_reviewed_plan_binds_deployment_and_webmap(tmp_path, monkeypatch):
         {},
         {},
         {},
+        layers[4],
+        {},
     ]
     assert "secret" not in json.dumps(first)
     layers.reverse()
     second = plan("two")
+    assert second["basemapLayers"][MAP] == list(reversed(first["basemapLayers"][MAP]))
     assert first["portalDocumentDigests"] != second["portalDocumentDigests"]
     deployment = deployment.replace(b"Sample", b"Sample 2")
     third = plan("three")

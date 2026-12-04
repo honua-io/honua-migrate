@@ -1,20 +1,100 @@
+import { vectorBasemapImports, vectorBasemapRenderer } from "./vector-basemap.js";
+import type { ViewerObservation } from "./viewer-camera.js";
+
 // The source resolver emits this exact single-map document. Other pages keep their own UI.
 const shell =
-  /^<!doctype html><meta charset="utf-8">(?:<meta name="viewport" content="width=device-width,initial-scale=1">)?<title>([^<]*)<\/title><style>html,body,iframe\{margin:0;width:100%;height:100%;border:0;display:block\}<\/style><iframe title="Source map" src="https:\/\/(?:www\.arcgis\.com|[a-z0-9-]+\.maps\.arcgis\.com)\/apps\/Embed\/index\.html\?[^"<>]+"><\/iframe>\n<script type="application\/json" id="honua-embed-map">([^<]+)<\/script>\n$/i;
+  /^<!doctype html><meta charset="utf-8">(?:<meta name="viewport" content="width=device-width,initial-scale=1">)?<title>([^<]*)<\/title><style>html,body,iframe\{margin:0;width:100%;height:100%;border:0;display:block\}<\/style><iframe title="Source map" src="(https:\/\/(?:www\.arcgis\.com|[a-z0-9-]+\.maps\.arcgis\.com)\/apps\/(?:Embed\/index\.html\?[^"<>]+|mapviewer\/(?:index\.html)?\?(?:layers|webmap)=[0-9a-f]{32}))"><\/iframe>\n<script type="application\/json" id="honua-embed-map">([^<]+)<\/script>\n$/i;
 
 type Binding = { serviceId: string; layerId: number };
 type Overlay = { source: string; title: string; fields: [string, string][] };
 
+// Included only in viewers with referenced basemaps. Leaflet uses the
+// standard Web Mercator grid; a different cache origin would misplace every tile.
+const basemapRenderer = (vector: boolean) => `
+async function addBasemap() {
+  const services = new Map();
+  const referencePane = map.createPane("basemapReference");
+  referencePane.style.zIndex = "450";
+  referencePane.style.pointerEvents = "none";
+  async function readCache(url) {
+    const response = await fetch(url+"?f=json",{credentials:"omit",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(15000)});
+    if (!response.ok) throw Error("Basemap service unavailable");
+    const service = await response.json();
+    const grid = service.tileInfo;
+    const sr = grid?.spatialReference;
+    const near = (a,b,tolerance) => Number.isFinite(a) && Math.abs(a-b) < tolerance;
+    if (service.singleFusedMapCache !== true || ![3857,102100,102113,900913].includes(sr?.latestWkid ?? sr?.wkid) ||
+        grid.rows !== 256 || grid.cols !== 256 || grid.dpi !== 96 ||
+        !near(grid.origin?.x,-20037508.342789,0.01) || !near(grid.origin?.y,20037508.342789,0.01) ||
+        !Array.isArray(grid.lods) || !grid.lods.length ||
+        !grid.lods.every(({level,resolution},i,lods) => Number.isInteger(level) && level >= 0 && level <= 30 &&
+          (i === 0 || level === lods[i-1].level+1) && near(resolution * 2 ** level,156543.033928,0.02))) {
+      throw Error("Unsupported basemap tile grid");
+    }
+    const credit = service.copyrightText ?? "";
+    if (service.attributionDataUrl || typeof credit !== "string" || /<[^>]+>/.test(credit)) {
+      throw Error("Basemap requires provider-specific attribution");
+    }
+    const text = document.createElement("span");
+    text.textContent = credit;
+    return {credit:text.innerHTML,first:grid.lods[0].level,last:grid.lods.at(-1).level,
+      minScale:service.minScale ?? 0,maxScale:service.maxScale ?? 0};
+  }
+  async function addTiles(spec,index) {
+    if (spec.visibility === false) return;
+    ${vector ? "if (spec.styleUrl) return addVectorBasemap(spec,index,services);" : ""}
+    if (!services.has(spec.url)) services.set(spec.url,readCache(spec.url));
+    const cache = await services.get(spec.url);
+    const minScale = spec.minScale ?? cache.minScale, maxScale = spec.maxScale ?? cache.maxScale;
+    const tiles = L.tileLayer(spec.url+"/tile/{z}/{y}/{x}",{
+      pane:spec.isReference ? "basemapReference" : "tilePane",zIndex:index+1,
+      opacity:spec.opacity ?? 1,attribution:cache.credit,minZoom:cache.first,maxZoom:cache.last,
+      referrerPolicy:"no-referrer",
+    });
+    tiles.on("tileerror",() => reportError("Some basemap tiles could not be loaded."));
+    function update() {
+      const zoom = map.getZoom(), scale = 591657527.591555 / 2 ** zoom;
+      if (Math.round(zoom) >= cache.first && Math.round(zoom) <= cache.last &&
+          (!minScale || scale <= minScale) && (!maxScale || scale >= maxScale)) tiles.addTo(map);
+      else tiles.remove();
+    }
+    map.on("zoom",update);
+    update();
+  }
+  await Promise.all(config.basemapLayers.map((spec,index) =>
+    addTiles(spec,index).catch(() => reportError("Could not display the referenced basemap."))));
+}
+`;
+
+export function boundLayerViewer(html: string, bindings: Record<string, Binding>) {
+  const match = shell.exec(html);
+  if (!match || !new URL(match[2]).pathname.toLowerCase().startsWith("/apps/mapviewer/")) return;
+  try {
+    const layers = JSON.parse(match[3]).layers;
+    if (
+      Array.isArray(layers) &&
+      layers.length === 1 &&
+      typeof layers[0]?.source === "string" &&
+      Object.hasOwn(bindings, layers[0].source)
+    ) {
+      return { url: match[2], layer: layers[0].source as string };
+    }
+  } catch {
+    return;
+  }
+}
+
 export function convertEmbeddedMap(
-  html: string,
+  sourceHtml: string,
   target: string,
   bindings: Record<string, Binding>,
-): string | undefined {
-  const match = shell.exec(html);
+  observation?: ViewerObservation,
+): { html: string; vectorBasemap: boolean } | undefined {
+  const match = shell.exec(sourceHtml);
   if (!match) return;
   let config: Record<string, unknown>;
   try {
-    const sourceConfig = JSON.parse(match[2]);
+    const sourceConfig = JSON.parse(match[3]);
     const layers: Overlay[] = sourceConfig.layers;
     if (
       !Array.isArray(layers) ||
@@ -24,6 +104,7 @@ export function convertEmbeddedMap(
       return;
     config = {
       ...sourceConfig,
+      openingViews: observation?.url === match[2] ? observation.views : undefined,
       layers: layers.map(({ source, ...overlay }) => ({
         ...overlay,
         service: bindings[source].serviceId,
@@ -34,7 +115,8 @@ export function convertEmbeddedMap(
     return;
   }
   const literal = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  const vectorBasemap = Array.isArray(config.basemapLayers) && config.basemapLayers.some(layer => layer?.styleUrl);
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${match[1]}</title><style>
 html,body{height:100%;margin:0}body{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;font:16px system-ui}
 #controls{grid-row:1;display:flex;align-items:center;flex-wrap:wrap;gap:.25rem}
@@ -43,17 +125,44 @@ html,body{height:100%;margin:0}body{display:grid;grid-template-rows:auto minmax(
 #layers{flex-basis:100%;max-height:30vh;overflow:auto}
 #map{grid-row:2;min-height:0;min-width:0}footer{grid-row:3;display:flex;justify-content:space-between;flex-wrap:wrap;font-size:.8rem}
 footer .leaflet-control-attribution{margin-left:auto}#status{grid-row:4}
+body.observed{grid-template-rows:var(--viewer-chrome) minmax(0,1fr) auto}
+body.observed #controls{align-self:start;grid-column:1;z-index:800;pointer-events:none}
+body.observed #controls>*{pointer-events:auto}body.observed #layers{background:Canvas;color:CanvasText}
+body.observed #map,body.observed footer{grid-column:1;grid-row:2}
+body.observed footer{align-self:end;z-index:700;pointer-events:none}body.observed footer a{pointer-events:auto}
+body.observed #status{grid-row:3}
 .leaflet-popup-content th{text-align:left;padding-right:.7em}
-</style></head><body><aside id="controls"></aside><main id="map"></main><footer><span id="credit"></span></footer><div id="status" role="alert"></div>
+</style></head><body><aside id="controls"></aside><main id="map" aria-busy="true"></main><footer><span id="credit"></span></footer><div id="status" role="alert"></div>
 <script type="module">
+${vectorBasemap ? vectorBasemapImports : ""}
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { HonuaClient } from "@honua/sdk/grpc-web";
 const config = ${literal(config)};
+const errors = new Set();
+function reportError(message) {
+  if (errors.has(message)) return;
+  errors.add(message);
+  document.querySelector("#status").textContent = [...errors].join(" ");
+}
+${config.unsupportedBasemap === true ? 'reportError("The source basemap could not be converted.");' : ""}
 const client = new HonuaClient({baseUrl:${literal(target)},transport:"grpc-web"});
 const [west,south,east,north] = config.extent;
 const bounds = [[south,west],[north,east]];
-const map = L.map("map",{zoomControl:config.zoom,scrollWheelZoom:config.scroll,maxZoom:22,minZoom:0});
+function openingView() {
+  return config.openingViews?.reduce((best,view) =>
+    Math.abs(view.viewportWidth-innerWidth) < Math.abs(best.viewportWidth-innerWidth) ? view : best);
+}
+function sizeViewer() {
+  const opening = openingView();
+  if (opening) {
+    document.body.classList.add("observed");
+    document.body.style.setProperty("--viewer-chrome",opening.chromeHeight+"px");
+  }
+}
+sizeViewer();
+if (config.openingViews) window.addEventListener("resize",sizeViewer);
+const map = L.map("map",{zoomSnap:config.openingViews ? 0 : 1,zoomAnimation:!config.openingViews,zoomControl:config.zoom,scrollWheelZoom:config.scroll,maxZoom:22,minZoom:0});
 document.querySelector("#map").setAttribute("aria-label",config.title);
 document.querySelector("#credit").textContent = config.credit;
 const controls = document.querySelector("#controls");
@@ -66,7 +175,12 @@ function button(text,action) {
   controls.append(element);
   return element;
 }
-if (config.home) button("Default extent",() => map.fitBounds(bounds));
+function goHome() {
+  const opening = openingView();
+  if (opening) return map.setView(opening.center,opening.zoom,{animate:false});
+  return map.fitBounds(bounds);
+}
+if (config.home) button("Default extent",goHome);
 const legend = document.createElement("section");
 legend.id = "layers";
 if (config.legend) {
@@ -79,12 +193,19 @@ if (config.legend) {
   toggle.setAttribute("aria-expanded","false");
   controls.append(legend);
 }
-map.fitBounds(bounds);
+goHome();
 new ResizeObserver(() => map.invalidateSize({animate:false})).observe(map.getContainer());
-function popup(title,fields,attrs) {
+function popup(title,fields,attrs,descriptionField) {
   const article = document.createElement("article");
   const heading = document.createElement("h2");
   heading.textContent = title;
+  article.append(heading);
+  if (descriptionField) {
+    const body = document.createElement("p");
+    body.textContent = attrs[descriptionField.toLowerCase()] ?? "";
+    article.append(body);
+    return article;
+  }
   const table = document.createElement("table");
   for (const [key,label] of fields) {
     const row = table.insertRow();
@@ -101,18 +222,38 @@ function popup(title,fields,attrs) {
       cell.replaceChildren(link);
     }
   }
-  article.append(heading,table);
+  article.append(table);
   return article;
 }
 async function addOverlay(spec) {
   const group = L.layerGroup();
-  if (spec.visible) group.addTo(map);
+  let enabled = spec.visible;
+  let layerZoom;
+  if (spec.extent) {
+    layerZoom = button("Zoom to show " + spec.title,() => {
+      const [west,south,east,north] = spec.extent;
+      const layerBounds = L.latLngBounds([south,west],[north,east]);
+      const minZoom = spec.minScale ? Math.ceil(Math.log2(591657527.591555 / spec.minScale)) : 0;
+      const maxZoom = spec.maxScale ? Math.floor(Math.log2(591657527.591555 / spec.maxScale)) : 22;
+      const fitZoom = Math.floor(Math.round(map.getBoundsZoom(layerBounds)*100)/100);
+      map.setView(layerBounds.getCenter(),Math.max(minZoom,Math.min(maxZoom,fitZoom)),{animate:false});
+    });
+  }
+  function refreshVisibility() {
+    const scale = 591657527.591555 / 2 ** map.getZoom();
+    const visible = enabled && (!spec.minScale || scale <= spec.minScale) && (!spec.maxScale || scale >= spec.maxScale);
+    if (layerZoom) layerZoom.hidden = !enabled;
+    if (visible) group.addTo(map);
+    else group.remove();
+  }
+  refreshVisibility();
+  if (spec.minScale || spec.maxScale) map.on("zoomend",refreshVisibility);
   if (config.legend) {
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.type = "checkbox";
     input.checked = spec.visible;
-    input.onchange = () => input.checked ? group.addTo(map) : group.remove();
+    input.onchange = () => { enabled = input.checked; refreshVisibility(); };
     label.append(input,document.createTextNode(spec.title));
     legend.append(label);
   }
@@ -137,19 +278,26 @@ async function addOverlay(spec) {
         marker.getElement().dataset.overlay = spec.title;
         marker.getElement().dataset.objectId = String(id);
       });
-      marker.bindPopup(() => popup(name,spec.fields,attrs)).addTo(group);
+      marker.bindPopup(() => popup(name,spec.fields,attrs,spec.descriptionField)).addTo(group);
     }
     if (!page.exceededTransferLimit) break;
     if (!page.features.length) throw Error("Incomplete feature pagination");
     offset += page.features.length;
   }
 }
-async function loadMap() {
-  for (const spec of config.layers) await addOverlay(spec);
+${vectorBasemap ? vectorBasemapRenderer : ""}
+${config.basemapLayers ? basemapRenderer(vectorBasemap) : ""}
+async function loadOverlays() {
+  for (const spec of config.layers) {
+    try { await addOverlay(spec); }
+    catch (error) {
+      reportError("Could not load map features.");
+      console.error(error);
+    }
+  }
 }
-loadMap().catch(error => {
-  document.querySelector("#status").textContent = "Could not load map features.";
-  console.error(error);
-});
+Promise.all([loadOverlays()${config.basemapLayers ? ',addBasemap().catch(() => reportError("Could not display the referenced basemap."))' : ""}])
+  .finally(() => document.querySelector("#map").setAttribute("aria-busy","false"));
 </script></body></html>\n`;
+  return { html, vectorBasemap };
 }

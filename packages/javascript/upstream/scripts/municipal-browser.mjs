@@ -161,12 +161,157 @@ async function verifySource(page, {selectionFile, profile, activate, memberCache
   return {samples, members};
 }
 
+export function sourceLayerReady({view, layerView}) {
+  return view.stationary && layerView.visible && layerView.visibleAtCurrentScale
+    && !layerView.suspended && !layerView.updating;
+}
+
+async function verifyPointSource(page, {selectionFile, profile, mark, inventory, diagnostics}) {
+  mark("sourceViewer");
+  const wrapper = await page.request.get(app);
+  assert(wrapper.ok());
+  const viewer = await page.evaluate(html => new DOMParser().parseFromString(html, "text/html")
+    .querySelector('iframe[title="Source map"]')?.getAttribute("src"), await wrapper.text());
+  assert.equal(viewer, inventory.pointViewer);
+  await page.goto(viewer, {waitUntil:"domcontentloaded"});
+  await checkViewport(page, profile);
+  const view = await page.waitForFunction(() => {
+    const v = document.querySelector("arcgis-map")?.view;
+    return v?.ready && v.stationary && !v.updating && v.map.layers.length === 1
+      && v.map.layers.getItemAt(0).loaded && v;
+  }, null, {timeout:90000});
+  const binding = await view.evaluate(v => {
+    const layer = v.map.layers.getItemAt(0);
+    return layer.url.replace(/\/$/, "") + "/" + layer.layerId;
+  });
+  assert.equal(binding, inventory.pointLayer);
+  mark("sourceInitialView");
+  const openingCamera = await view.evaluate((v, anchors) => ({
+    width: v.width,
+    height: v.height,
+    points: anchors.map(([x, y]) => {
+      const point = v.toMap({x: x * v.width, y: y * v.height});
+      return [point.longitude, point.latitude];
+    }),
+  }), cameraAnchors);
+  const initialIds = await view.evaluate(async v => {
+    const lv = await v.whenLayerView(v.map.layers.getItemAt(0));
+    if (!lv.visible || !lv.visibleAtCurrentScale) return [];
+    const query = lv.createQuery();
+    query.returnGeometry = true;
+    return (await lv.queryFeatures(query)).features.filter(f => {
+      const p = v.toScreen(f.geometry);
+      return p && p.x >= 0 && p.x < v.width && p.y >= 0 && p.y < v.height;
+    }).map(f => String(f.getObjectId())).sort();
+  });
+  diagnostics.initialInView = initialIds.length;
+  // Compare popups at a controlled camera independently of the publisher's landing view.
+  mark("sourceLayerExtent");
+  await view.evaluate(v => v.goTo(v.map.layers.getItemAt(0).fullExtent.expand(1.2), {animate:false}));
+  const layerView = await view.evaluateHandle(v => v.whenLayerView(v.map.layers.getItemAt(0)));
+  try {
+    await page.waitForFunction(sourceLayerReady, {view, layerView}, {timeout:30000});
+  } finally {
+    await layerView.dispose();
+  }
+  const {ids, pick} = await view.evaluate(async v => {
+    const layer = v.map.layers.getItemAt(0), lv = await v.whenLayerView(layer);
+    const query = lv.createQuery();
+    query.returnGeometry = true;
+    const features = (await lv.queryFeatures(query)).features;
+    const bounds = v.container.getBoundingClientRect();
+    let pick = null;
+    for (const feature of features) {
+      const p = v.toScreen(feature.geometry);
+      if (!p) continue;
+      const x = bounds.x + p.x, y = bounds.y + p.y;
+      let front = document.elementFromPoint(x, y);
+      while (front?.shadowRoot) {
+        const inner = front.shadowRoot.elementFromPoint(x, y);
+        if (!inner || inner === front) break;
+        front = inner;
+      }
+      if (front?.tagName !== "CANVAS") continue;
+      const hit = (await v.hitTest(p, {include:[layer]})).results[0];
+      if (hit?.graphic?.getObjectId() === feature.getObjectId()) {
+        pick = {id:String(feature.getObjectId()), x, y};
+        break;
+      }
+    }
+    return {ids:features.map(f => String(f.getObjectId())).sort(), pick};
+  });
+  assert.deepEqual(ids, inventory.ids);
+  assert(pick, "No selectable feature in the publisher layer extent");
+  mark("sourcePopups");
+  if (profiles[profile].hasTouch) await page.touchscreen.tap(pick.x, pick.y);
+  else await page.mouse.click(pick.x, pick.y);
+  await page.waitForFunction(id => {
+    const p = document.querySelector("arcgis-popup") ?? document.querySelector("arcgis-map").view.popup;
+    return (p?.open === true || p?.visible === true) && String(p.selectedFeature?.getObjectId()) === id;
+  }, pick.id);
+  const panel = page.locator("arcgis-popup, .esri-popup");
+  const sample = [pick.id];
+  for (const value of [inventory.pointRows[pick.id].title, inventory.pointRows[pick.id].body]) {
+    assert(value.trim());
+    const field = panel.getByText(value, {exact:true}).filter({visible:true}).first();
+    await field.waitFor();
+    sample.push((await field.innerText()).trim());
+  }
+  await writeFile(selectionFile, JSON.stringify({sample, openingCamera}));
+  return {samples:[sample], members:[ids.map(id => [id])], initialIds};
+}
+
 // Project the publisher's WGS84 points independently of the converted app's map and SDK.
 function world([lon, lat]) {
   return [(lon + 180) / 360, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2];
 }
 
-export async function checkGardenMarkers(page, extent, points, activate, observe = () => {}) {
+const cameraAnchors = [[0.5, 0.5], [0.75, 0.5], [0.5, 0.75]];
+
+export async function observeLeafletMap(page) {
+  // Register a public Leaflet init hook before the bundled viewer creates its map.
+  await page.addInitScript(() => Object.defineProperty(window, "L", {
+    configurable: true,
+    set(leaflet) {
+      Object.defineProperty(window, "L", {value: leaflet, configurable: true, writable: true, enumerable: true});
+      leaflet.Map.addInitHook(function () {
+        if (this.getContainer().id === "map") window.qualificationMap = this;
+      });
+    },
+  }));
+}
+
+export function readLeafletCamera(page) {
+  return page.evaluate(anchors => {
+    const map = window.qualificationMap;
+    const {x: width, y: height} = map.getSize();
+    return {width, height, points: anchors.map(([x, y]) => {
+      const {lng, lat} = map.containerPointToLatLng([x * width, y * height]);
+      return [lng, lat];
+    })};
+  }, cameraAnchors);
+}
+
+export function cameraErrorPixels(source, target) {
+  const projected = camera => {
+    assert(Number.isFinite(camera.width) && camera.width > 0);
+    assert.equal(camera.points.length, cameraAnchors.length);
+    return camera.points.map(([lon, lat]) => {
+      assert(Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lat) < 90);
+      return world([lon, lat]);
+    });
+  };
+  const distance = ([x, y], [u, v]) => Math.hypot((x - u) - Math.round(x - u), y - v);
+  const original = projected(source), converted = projected(target);
+  const resolution = distance(original[0], original[1]) / (source.width / 4);
+  assert(resolution > 0);
+  // Equal geographic bounds can mask a different zoom when a viewer resizes its map.
+  const convertedResolution = distance(converted[0], converted[1]) / (target.width / 4);
+  const scaleError = Math.abs(convertedResolution / resolution - 1) * source.width / 4;
+  return Math.max(scaleError, ...original.map((p, i) => distance(p, converted[i]) / resolution));
+}
+
+export async function checkGardenMarkers(page, extent, points, activate, observe = () => {}, camera = {}) {
   const map = await page.locator("#map").boundingBox();
   assert(map && map.width > 0 && map.height > 0);
   const [west, south, east, north] = extent;
@@ -174,11 +319,11 @@ export async function checkGardenMarkers(page, extent, points, activate, observe
   const dx = se[0] - nw[0], dy = se[1] - nw[1];
   assert(dx > 0 && dy > 0);
   const scale = Math.min(map.width / dx, map.height / dy) / 256;
-  const initial = Math.max(0, Math.min(22, Math.floor(Math.round(100 * Math.log2(scale)) / 100)));
-  const center = [(nw[0] + se[0]) / 2, (nw[1] + se[1]) / 2];
+  const initial = Math.max(camera.minZoom ?? 0, Math.min(camera.maxZoom ?? 22, Math.floor(Math.round(100 * Math.log2(scale)) / 100)));
+  const center = camera.geographicCenter ? world([(west + east) / 2, (south + north) / 2]) : [(nw[0] + se[0]) / 2, (nw[1] + se[1]) / 2];
   const paths = page.locator("#map path[data-overlay]");
   const expected = points.flatMap((overlay, i) => Object.entries(overlay).map(([id, lonLat]) => ({
-    overlay: overlays[i], id, position: world(lonLat),
+    overlay: (camera.labels ?? overlays)[i], id, position: world(lonLat),
   })));
   assert(expected.length > 0);
   const zoomButton = direction => page.getByRole("button", {name:"Zoom " + direction, exact:true});
@@ -223,6 +368,8 @@ export async function checkGardenMarkers(page, extent, points, activate, observe
     }
     const view = {initialZoom:initial, zoom:level, inView:visible.length, empty, displaced,
       maxHorizontalPixels:Math.ceil(maxHorizontal), maxVerticalPixels:Math.ceil(maxVertical)};
+    const actualZoom = await page.evaluate(() => window.qualificationMap?.getZoom());
+    if (Number.isFinite(actualZoom)) view.actualZoom = actualZoom;
     observe(view);
     assert(empty === 0 && displaced === 0, "Marker must appear at the projected publisher coordinates");
     if (visible.length) await checkPaintedMarkers(page, paths, visible, paint => observe({...view, paint}));
@@ -238,10 +385,30 @@ export async function checkGardenMarkers(page, extent, points, activate, observe
     for (; level < initial; level++) await zoom("in");
     await checkLevel(initial);
   }
+  return expected.length;
+}
+
+export function checkPublishedMarkers(page, inventory, activate, observe) {
+  const {extent, title, minScale, maxScale} = inventory.pointCamera;
+  const sr = extent.spatialReference.latestWkid ?? extent.spatialReference.wkid;
+  let {xmin:west, ymin:south, xmax:east, ymax:north} = extent;
+  assert([west, south, east, north].every(Number.isFinite));
+  if (sr !== 4326) {
+    assert([3857, 102100, 102113, 900913].includes(sr), "Unsupported published point extent CRS");
+    const degrees = 180 / Math.PI, radius = 6378137;
+    west = west / radius * degrees;
+    east = east / radius * degrees;
+    south = Math.atan(Math.sinh(south / radius)) * degrees;
+    north = Math.atan(Math.sinh(north / radius)) * degrees;
+  }
+  const points = Object.fromEntries(Object.entries(inventory.pointRows).map(([id, row]) => [id, row.xy]));
+  const camera = {labels:[title], geographicCenter:true};
+  if (minScale) camera.minZoom = Math.max(0, Math.ceil(Math.log2(591657527.591555 / minScale)));
+  if (maxScale) camera.maxZoom = Math.min(22, Math.floor(Math.log2(591657527.591555 / maxScale)));
+  return checkGardenMarkers(page, [west, south, east, north], [points], activate, observe, camera);
 }
 
 async function verifyTarget(page, {selectionFile, profile, activate, mark, inventory, diagnostics}) {
-  const {samples: selected, predicates, points, extent} = JSON.parse(await readFile(selectionFile));
   const [binding] = Object.values(JSON.parse(process.env.HONUA_MIGRATION_BINDINGS));
   const endpoint = process.env.HONUA_MIGRATION_TARGET.replace(/\/$/,"") + rpcPath;
   const reads = [];
@@ -269,8 +436,88 @@ async function verifyTarget(page, {selectionFile, profile, activate, mark, inven
     } catch { errors++; await route.abort().catch(() => {}); }
   });
   mark("targetMarkers");
+  if (inventory.pointRows) await observeLeafletMap(page);
   await page.goto(app, {waitUntil:"domcontentloaded"});
   await checkViewport(page, profile);
+  if (inventory.pointRows) {
+    const markers = page.locator("#map path[data-object-id]");
+    const reveal = page.getByRole("button", {name:/^Zoom to show /});
+    await until(async () => {
+      assert.equal(blocked + errors, 0);
+      assert.equal(await page.locator("#status").textContent(), "");
+      return await page.locator("#map").getAttribute("aria-busy") === "false";
+    });
+    assert.equal(await page.locator("#status").textContent(), "");
+    const initialIds = await markers.evaluateAll(nodes => {
+      const map = document.querySelector("#map").getBoundingClientRect();
+      return nodes.filter(n => {
+        const box = n.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+        return box.width > 0 && box.height > 0 && x >= map.left && x < map.right && y >= map.top && y < map.bottom;
+      }).map(node => node.dataset.objectId).sort();
+    });
+    diagnostics.initialInView = initialIds.length;
+    const paired = await readFile(selectionFile, "utf8").then(JSON.parse, error => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    const openingCamera = await readLeafletCamera(page);
+    if (paired) {
+      const error = cameraErrorPixels(paired.openingCamera, openingCamera);
+      diagnostics.mapHeightDifference = openingCamera.height - paired.openingCamera.height;
+      diagnostics.cameraErrorPixels = Math.round(error * 10) / 10;
+      diagnostics.cameraMatchedSource = error <= 2;
+    }
+    await activate(reveal);
+    await until(async () => await markers.count() === inventory.ids.length);
+    mark("targetPointGeometry");
+    const rows = inventory.pointRows;
+    const readIds = [];
+    for (const read of reads) {
+      assert.equal(read.serviceId, binding.serviceId);
+      assert.equal(read.layerId, binding.layerId);
+      for (const [i, attributes] of read.features.entries()) {
+        const id = gardenMember(attributes, inventory.oid)[0];
+        const point = read.pointCoordinates[i];
+        assert(rows[id] && point && point.every((v, j) => Math.abs(v - rows[id].xy[j]) < 0.000001));
+        readIds.push(id);
+      }
+    }
+    assert.deepEqual(readIds.sort(), inventory.ids);
+    assert.deepEqual(await markers.evaluateAll(nodes => nodes.map(n => n.dataset.objectId).sort()), inventory.ids);
+    mark("targetMarkerPositions");
+    diagnostics.paintedMarkers = await checkPublishedMarkers(page, inventory, activate,
+      view => { diagnostics.markerPositions = view; });
+    const sourceSample = paired?.sample;
+    const index = await markers.evaluateAll((nodes, sourceId) => nodes.findIndex(n => {
+      if (sourceId && sourceId !== n.dataset.objectId) return false;
+      const b = n.getBoundingClientRect();
+      return b.width > 0 && document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === n;
+    }), sourceSample?.[0]);
+    assert(index >= 0);
+    mark("targetPopups");
+    const sample = markers.nth(index);
+    const id = await sample.getAttribute("data-object-id");
+    await activate(sample);
+    const panel = page.locator(".leaflet-popup-content");
+    const observed = [id, await panel.locator("h2").innerText(), await panel.locator("p").innerText()];
+    assert.deepEqual(observed, [id, rows[id].title, rows[id].body]);
+    if (sourceSample) assert.deepEqual(observed, sourceSample);
+    diagnostics.popupMatchedSource = Boolean(sourceSample);
+    await activate(page.locator(".leaflet-popup-close-button"));
+    mark("targetLegend");
+    await activate(page.getByRole("button",{name:"Layers", exact:true}));
+    const control = page.locator("#layers").getByRole("checkbox");
+    assert(await control.isChecked());
+    await activate(control);
+    assert.equal(await markers.count(), 0);
+    await activate(control);
+    assert.equal(await markers.count(), inventory.ids.length);
+    assert.equal(blocked + errors, 0);
+    mark("targetOpeningCamera");
+    if (paired) assert(diagnostics.cameraMatchedSource, "Opening maps differ by more than two source CSS pixels");
+    return {samples:[observed], members:[readIds.map(k => [k])], initialIds, queries:reads.length};
+  }
+  const {samples: selected, predicates, points, extent} = JSON.parse(await readFile(selectionFile));
   const markers = i => page.locator('path[data-overlay="' + overlays[i] + '"]');
   await until(async () => {
     assert.equal(blocked + errors, 0);
@@ -298,7 +545,7 @@ async function verifyTarget(page, {selectionFile, profile, activate, mark, inven
   diagnostics.pointGeometry = {compared, missing, outsideWgs84, maxDeltaDegrees};
   assert(compared && !missing && !outsideWgs84, "Native point geometry must contain comparable geographic coordinates");
   mark("targetMarkerPositions");
-  await checkGardenMarkers(page, extent, points, activate, view => { diagnostics.markerPositions = view; });
+  diagnostics.paintedMarkers = await checkGardenMarkers(page, extent, points, activate, view => { diagnostics.markerPositions = view; });
   const samples = [];
   const members = [];
   for (const i of [0,1]) {
@@ -356,7 +603,7 @@ export async function verifyGarden(scratch, inventory) {
   const mark = value => { stage = value; };
   try {
     let sourceMapData;
-    if (mode === "baseline") {
+    if (mode === "baseline" && !inventory.pointRows) {
       const response = await fetch(sourceMapItem, {signal:AbortSignal.timeout(20000)});
       assert(response.ok);
       sourceMapData = await response.json();
@@ -372,19 +619,32 @@ export async function verifyGarden(scratch, inventory) {
         page.setDefaultTimeout(15000);
         const activate = locator => options.hasTouch ? locator.tap() : locator.click();
         const selectionFile = join(scratch, "selections-" + name + ".json");
-        const verify = mode === "baseline" ? verifySource : verifyTarget;
-        const {samples, members, queries = 0} = await verify(page, {selectionFile, profile, activate, memberCache, mark, sourceMapData, inventory, diagnostics});
+        const source = inventory.pointRows ? verifyPointSource : verifySource;
+        const verify = mode === "baseline" ? source : verifyTarget;
+        const {samples, members, initialIds, queries = 0} = await verify(page, {selectionFile, profile, activate, memberCache, mark, sourceMapData, inventory, diagnostics});
         assert.deepEqual(members.flat().map(row => row[0]).sort(), inventory.ids);
         if (results.desktop) assert.deepEqual(members, results.desktop.members);
         results[name] = {samples, members};
         counts[name] = {overlayCounts:members.map(rows => rows.length), verifiedQueries:queries};
+        if (inventory.pointRows) {
+          results[name].initialIds = initialIds;
+          counts[name].initialInView = initialIds.length;
+          if (mode !== "baseline") {
+            counts[name].popupMatchedSource = diagnostics.popupMatchedSource;
+            counts[name].cameraMatchedSource = diagnostics.cameraMatchedSource === true;
+            counts[name].cameraErrorPixels = diagnostics.cameraErrorPixels;
+          }
+        }
+        if (mode !== "baseline") counts[name].paintedMarkers = diagnostics.paintedMarkers;
         verifiedQueries += queries;
       } finally {
         await context.close();
       }
     }
     const behaviorDigest = createHash("sha256").update(JSON.stringify(results)).digest("hex");
-    await writeFile(process.env.HONUA_MIGRATION_EVIDENCE, JSON.stringify({behaviorDigest,verifiedQueries}), {flag:"wx"});
+    if (process.env.HONUA_MIGRATION_EVIDENCE) {
+      await writeFile(process.env.HONUA_MIGRATION_EVIDENCE, JSON.stringify({behaviorDigest,verifiedQueries}), {flag:"wx"});
+    }
     await writeFile(join(scratch, mode + "-checks.json"), JSON.stringify({stage:"passed", devices:counts}));
   } catch (error) {
     const line = error.stack?.match(/municipal-browser\.mjs:(\d+)/)?.[1];

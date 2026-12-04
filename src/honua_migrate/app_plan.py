@@ -24,6 +24,7 @@ from .contracts import (
     MigrationPlan,
     plan_digest,
 )
+from .embedded_map import materialize_layer_viewer, viewer_basemap_layers
 from .published_metadata import (
     AUTHORABLE,
     ITEM_KEYS,
@@ -341,19 +342,27 @@ def portal_app_refs(
     return entries
 
 
-def basemap_dependencies(document: dict[str, Any]) -> list[dict[str, str]]:
+def basemap_dependencies(document: dict[str, Any]) -> list[dict[str, Any]]:
     """Describe Web Map draw order without contacting tile or style providers."""
     basemap = document.get("baseMap")
     layers = basemap.get("baseMapLayers") if isinstance(basemap, dict) else None
     result = []
     for layer in layers if isinstance(layers, list) else []:
-        entry: dict[str, str] = {}
+        entry: dict[str, Any] = {}
         if isinstance(layer, dict):
             if isinstance(kind := layer.get("layerType"), str):
                 entry["layerType"] = kind
             if isinstance(item := layer.get("itemId"), str) and ITEM.fullmatch(item):
                 entry["itemId"] = item.lower()
-            for key in ("url", "styleUrl"):
+            for key in ("visibility", "isReference"):
+                if isinstance(value := layer.get(key), bool):
+                    entry[key] = value
+            for key in ("minScale", "maxScale", "opacity"):
+                value = layer.get(key)
+                if type(value) in (int, float) and 0 <= value < float("inf"):
+                    if key != "opacity" or value <= 1:
+                        entry[key] = value
+            for key in ("url", "styleUrl", "templateUrl"):
                 if isinstance(url := layer.get(key), str):
                     try:
                         safe = _safe_url(url, protect_transport=True)
@@ -454,13 +463,19 @@ def vector_delivery(
 
 
 @dataclass(frozen=True)
+class MapViewerDeployment:
+    url: str
+    checkout: Path
+
+
+@dataclass(frozen=True)
 class PortalDeployment:
     item: str
     page_digest: str
 
 
 def create_plan(
-    app: str | PortalDeployment,
+    app: str | PortalDeployment | MapViewerDeployment,
     target: str,
     mode: str,
     source: Path | None,
@@ -479,6 +494,11 @@ def create_plan(
     viewer_layers: list[str] = []
     viewer_root = None
     fingerprint = None
+    viewer = app if isinstance(app, MapViewerDeployment) else None
+    viewer_item = None
+    viewer_leaf = None
+    if isinstance(app, MapViewerDeployment):
+        app = app.url
     deployment = app if isinstance(app, PortalDeployment) else None
     if isinstance(app, PortalDeployment):
         app = app.item
@@ -493,7 +513,9 @@ def create_plan(
         services.add(_safe_url(app))
     else:
         portal, initial_items, viewer_layers = _portal_input(app, portal)
-        if viewer_layers and initial_items:
+        if viewer and portal.rstrip("/").lower() != f"https://{urlsplit(app).hostname}":
+            viewer = None
+        if initial_items and (viewer_layers or viewer):
             viewer_root = initial_items[0]
         items.update(initial_items)
         items.update(viewer_layers)
@@ -537,6 +559,9 @@ def create_plan(
                 if item in viewer_layers and item_type in {"Feature Service", "Map Service"}:
                     data = client.get_json(f"content/items/{item}/data", allow_empty=True)
                     document["data"] = data
+                    if viewer and item_type == "Feature Service":
+                        viewer_item = (metadata, data)
+                        viewer_leaf = str(metadata.get("url", "")).rstrip("/")
                     if data:
                         holds.add(
                             "Verify the Map Viewer layer item settings, including "
@@ -547,6 +572,16 @@ def create_plan(
                 document["data"] = data
                 if item_type == "Web Map" and (layers := basemap_dependencies(data)):
                     basemaps[item] = layers
+                if viewer and item == viewer_root and item_type == "Web Map":
+                    operational = data.get("operationalLayers")
+                    if viewer_basemap_layers(data) is None:
+                        holds.add("Preserve the saved map's basemap and attribution before generating its viewer.")
+                    elif isinstance(operational, list) and len(operational) == 1 and isinstance(operational[0], dict):
+                        layer = operational[0]
+                        layer_url = layer.get("url")
+                        if layer.get("layerType") == "ArcGISFeatureLayer" and isinstance(layer_url, str):
+                            viewer_item = (metadata, data)
+                            viewer_leaf = layer_url.rstrip("/")
                 if (
                     item_type == "Web Mapping Application"
                     and not data
@@ -614,6 +649,8 @@ def create_plan(
             leaf = f"{root}/{entry['id']}"
             services.add(leaf)
             catalog_layers[leaf] = entry
+            if viewer_leaf == root and len(catalog["layers"]) == 1 and not catalog.get("tables"):
+                viewer_leaf = leaf
         if catalog.get("tables"):
             holds.add(f"Review standalone tables and relationships in {root}.")
     if visited:
@@ -657,10 +694,20 @@ def create_plan(
                     f"Review the coordinate system at {url}. "
                     "The import will use the target default."
                 )
+            layer_viewer = viewer and viewer_item and url == viewer_leaf
+            delivery = vector_delivery(client, url, geometry, mode, profile_delivery or bool(layer_viewer))
+            formats.append(delivery)
+            if layer_viewer and delivery["byWorkload"]["readOnlyMap"] == "gRPC":
+                viewer_holds = materialize_layer_viewer(
+                    viewer.url, url, *viewer_item, metadata, viewer.checkout
+                )
+                if viewer_holds is not None:
+                    fingerprint = source_inventory(viewer.checkout)[0]
+                    holds.discard("Supply the app source checkout to generate JavaScript edits.")
+                    holds.update(viewer_holds)
             actions.append(layer_action(target, service, int(layer), srid))
-            formats.append(
-                vector_delivery(client, url, geometry, mode, profile_delivery)
-            )
+            if layer_viewer and delivery["byWorkload"]["readOnlyMap"] != "gRPC":
+                holds.add("Review the display format before generating a single-layer viewer. The point inventory must be small enough for an interactive feature layer.")
         else:
             if re.search(r"/ImageServer(?:/\d+)?$", url, re.I):
                 formats.append(
@@ -705,9 +752,11 @@ def create_plan(
     return plan
 
 
-def local_checkout(app: str | PortalDeployment, source: Path | None) -> Path | None:
+def local_checkout(app: str | PortalDeployment | MapViewerDeployment, source: Path | None) -> Path | None:
     if source:
         return source
+    if isinstance(app, MapViewerDeployment):
+        return app.checkout if (app.checkout / "index.html").is_file() else None
     if isinstance(app, PortalDeployment) or app.startswith(("https://", "http://")):
         return None
     candidate = Path(app)
