@@ -57,6 +57,9 @@ before(async () => {
   const popupConfig = {...config, layers:[{...layer,popupSections}]};
   const ordered = convertEmbeddedMap(source.replace(JSON.stringify(config),JSON.stringify(popupConfig)), "http://127.0.0.1", bindings);
   await writeFile(join(root,"popup.html"),ordered.html);
+  const scaleConfig = {...config, extent:[10,60,20,80], openingScale:2000000};
+  const scaled = convertEmbeddedMap(source.replace(JSON.stringify(config),JSON.stringify(scaleConfig)), "http://127.0.0.1", bindings);
+  await writeFile(join(root,"scale.html"),scaled.html);
   const tileUrl = name => "https://tiles.example.test/" + name + "/MapServer";
   const tiledConfig = {...config, basemapLayers: [
     {url: tileUrl("regional"), maxScale: 4700000},
@@ -90,7 +93,7 @@ before(async () => {
   await build({
     root, configFile: false, logLevel: "error",
     resolve: { alias: {leaflet, "@honua/sdk/grpc-web": sdk} },
-    build: {target: "esnext", rollupOptions: {input: ["index.html", "tiled.html", "unsupported.html", "roundtrip.html", "vector.html", "popup.html"].map(name => join(root, name))}},
+    build: {target: "esnext", rollupOptions: {input: ["index.html", "tiled.html", "unsupported.html", "roundtrip.html", "vector.html", "popup.html", "scale.html"].map(name => join(root, name))}},
   });
   server = await preview({root, configFile: false, logLevel: "error", preview: {host: "127.0.0.1", port: 0}});
   url = "http://127.0.0.1:" + server.httpServer.address().port;
@@ -252,6 +255,34 @@ async function openVectorViewer(page, {brokenReference = false, alternateTemplat
 }
 
 for (const [profile,options] of [["desktop",{viewport:{width:1200,height:800}}],["touch",devices["Pixel 7"]]]) {
+  test("saved scale opens at the projected midpoint and Home restores it on " + profile, async () => {
+    const page = await browser.newPage(options);
+    try {
+      await syntheticTileServices(page,{path:"/scale.html", readFeatures:() => ({objectIdFieldName:"OID",
+        features:[{attributes:{OID:17,NAME:"Survey site"},geometry:{x:15,y:72.59014795}}]})});
+      const marker = page.locator('path[data-object-id="17"]');
+      await marker.waitFor();
+      const camera = await page.evaluate(() => {
+        const map = window.qualificationMap;
+        const {lng,lat} = map.getCenter();
+        const center = map.latLngToContainerPoint([lat,lng]);
+        const east = map.containerPointToLatLng(center.add([100,0]));
+        return {lng,lat,degreesPer100px:east.lng-lng};
+      });
+      assert(Math.abs(camera.lng - 15) < 0.001 && Math.abs(camera.lat - 72.59014795) < 0.001);
+      // A 96-dpi CSS inch covers 50,800 projected metres at 1:2,000,000.
+      const expected = 100 * (50800 / 96) * 360 / 40075016.68557849;
+      assert(Math.abs(camera.degreesPer100px / expected - 1) < 0.01);
+      await checkPaintedMarker(page,marker);
+      const opening = await readLeafletCamera(page);
+      await page.evaluate(() => window.qualificationMap.setView([45,0],4,{animate:false}));
+      const home = page.getByRole("button",{name:"Default extent"});
+      if (options.hasTouch) await home.tap(); else await home.click();
+      assert(cameraErrorPixels(opening,await readLeafletCamera(page)) <= 2);
+      await checkPaintedMarker(page,marker);
+    } finally { await page.close(); }
+  });
+
   test("ordered popup preserves tables and a rich text link on " + profile, async () => {
     const page = await browser.newPage(options);
     try {

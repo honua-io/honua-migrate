@@ -98,23 +98,31 @@ def overlay(layer, field_schema=None):
     }
 
 
-def _embed_extent(query, data, meta):
+def _embed_view(query, data, meta):
     if "extent" in query:
         extent = list(map(float, query["extent"][0].split(",")))
     elif "viewpoint" in data.get("initialState", {}):
         viewpoint = data["initialState"]["viewpoint"]
-        if (
-            viewpoint.get("rotation", 0) != 0
-            or viewpoint.get("scale", 0) != 0
-            or "camera" in viewpoint
-        ):
+        if viewpoint.get("rotation", 0) != 0 or "camera" in viewpoint:
             raise ValueError
         geometry = viewpoint["targetGeometry"]
         reference = geometry.get("spatialReference") or data["spatialReference"]
-        return _geographic_extent(
-            [geometry[k] for k in ("xmin", "ymin", "xmax", "ymax")],
-            reference.get("latestWkid") or reference.get("wkid"),
-        )
+        wkid = reference.get("latestWkid") or reference.get("wkid")
+        extent = _geographic_extent([geometry[k] for k in ("xmin", "ymin", "xmax", "ymax")], wkid)
+        scale = viewpoint.get("scale", 0)
+        if type(scale) not in (int, float) or not math.isfinite(scale) or scale < 0:
+            raise ValueError
+        if scale:
+            map_reference = data.get("spatialReference", reference)
+            mercator = (3857, 102100, 102113, 900913)
+            if wkid not in mercator or (map_reference.get("latestWkid") or map_reference.get("wkid")) not in mercator:
+                raise ValueError
+            # A web map applies its scale after centering the target geometry.
+            # The generated viewer supports the standard Web Mercator zooms 0–22.
+            if not 591657527.591555 / 2**22 <= scale <= 591657527.591555:
+                raise ValueError
+            return {"extent": extent, "openingScale": scale}
+        return {"extent": extent}
     else:
         (west, south), (east, north) = meta["extent"]
         extent = [west, south, east, north]
@@ -125,7 +133,7 @@ def _embed_extent(query, data, meta):
         and -90 < south < north < 90
     ):
         raise ValueError
-    return extent
+    return {"extent": extent}
 
 
 def materialize_embed(url, item, root):
@@ -148,7 +156,7 @@ def materialize_embed(url, item, root):
         layers = [overlay(layer) for layer in data["operationalLayers"]]
         if not layers or len({layer["title"] for layer in layers}) != len(layers):
             return False
-        extent = _embed_extent(query, data, meta)
+        view = _embed_view(query, data, meta)
         basemap = viewer_basemap_layers(data)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError):
         # Keep the import plan available for unsupported viewers.
@@ -156,7 +164,7 @@ def materialize_embed(url, item, root):
     config = {
         "title": meta["title"],
         "layers": layers,
-        "extent": extent,
+        **view,
         "credit": meta.get("accessInformation") or "",
         "zoom": query.get("zoom", ["true"])[0].lower() == "true",
         "home": query.get("home", ["false"])[0].lower() == "true",
@@ -422,7 +430,7 @@ def materialize_layer_viewer(url, source, item, data, leaf, root):
             "title": item["title"],
             "layers": [spec],
             **({"basemapLayers": basemap} if basemap else {}),
-            "extent": _embed_extent({}, data, item) if saved_map else _viewer_extent(item, bounds, holds),
+            **(_embed_view({}, data, item) if saved_map else {"extent": _viewer_extent(item, bounds, holds)}),
             "credit": item.get("accessInformation") or leaf.get("copyrightText") or "",
             "zoom": True,
             "home": True,

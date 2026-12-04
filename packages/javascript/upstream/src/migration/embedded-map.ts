@@ -164,7 +164,8 @@ function sizeViewer() {
 }
 sizeViewer();
 if (config.openingViews) window.addEventListener("resize",sizeViewer);
-const map = L.map("map",{trackResize:false,zoomSnap:config.openingViews ? 0 : 1,zoomAnimation:!config.openingViews,zoomControl:config.zoom,scrollWheelZoom:config.scroll,maxZoom:22,minZoom:0});
+const exactZoom = Boolean(config.openingViews || config.openingScale);
+const map = L.map("map",{trackResize:false,zoomSnap:exactZoom ? 0 : 1,zoomAnimation:!exactZoom,zoomControl:config.zoom,scrollWheelZoom:config.scroll,maxZoom:22,minZoom:0});
 document.querySelector("#map").setAttribute("aria-label",config.title);
 document.querySelector("#credit").textContent = config.credit;
 const controls = document.querySelector("#controls");
@@ -180,6 +181,10 @@ function button(text,action) {
 function goHome() {
   const opening = openingView();
   if (opening) return map.setView(opening.center,opening.zoom,{animate:false});
+  if (config.openingScale) {
+    const midpoint = map.project(bounds[0],0).add(map.project(bounds[1],0)).divideBy(2);
+    return map.setView(map.unproject(midpoint,0),Math.log2(591657527.591555 / config.openingScale),{animate:false});
+  }
   return map.fitBounds(bounds);
 }
 if (config.home) button("Default extent",goHome);

@@ -1169,6 +1169,7 @@ def test_embed_reuses_binding_and_preserves_overlay_configuration(monkeypatch):
     del map_data["baseMap"]
     viewpoint = {
         "rotation": 0,
+        "scale": 10000,
         "targetGeometry": {
             "xmin": 1000000, "ymin": 2000000, "xmax": 1001000, "ymax": 2001000,
             "spatialReference": {"wkid": 102100, "latestWkid": 3857},
@@ -1183,7 +1184,9 @@ def test_embed_reuses_binding_and_preserves_overlay_configuration(monkeypatch):
             html = (checkout / "index.html").read_text()
             config = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])
             assert config["extent"] == pytest.approx(bounds)
-    for invalid in ({"rotation": 25}, {"scale": 10000}, {"targetGeometry": {"x": 1, "y": 2}}):
+            assert config.get("openingScale") == (10000 if url == webmap else None)
+    for invalid in ({"rotation": 25}, {"scale": -1}, {"scale": True}, {"scale": "10000"},
+                    {"scale": float("nan")}, {"scale": 1}, {"targetGeometry": {"x": 1, "y": 2}}):
         map_data["initialState"]["viewpoint"] = {**viewpoint, **invalid}
         with app_source.resolved_app(webmap, None) as resolved:
             assert resolved == (item, None)
