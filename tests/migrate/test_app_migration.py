@@ -85,6 +85,59 @@ def test_unreadable_catalog_layer_is_held_without_scheduling_import(monkeypatch)
     assert any(leaf in hold and "verify" in hold for hold in inventory["holds"])
 
 
+@pytest.mark.parametrize("change", ["extent", "removed", "moved_to_table", "sibling"])
+def test_direct_layer_plan_rechecks_parent_once_without_visiting_siblings(
+    tmp_path, monkeypatch, change
+):
+    source = tmp_path / "source"
+    source.mkdir()
+    leaves = [f"{ROOT}/4", f"{ROOT}/7"]
+    (source / "app.js").write_text("const layers = " + json.dumps(leaves))
+    catalog = {"initialExtent": {"xmin": 1}, "layers": [{"id": i} for i in (4, 7, 9)]}
+    leaf = {"type": "Feature Layer", "geometryType": "esriGeometryPoint"}
+    seen = []
+
+    def read(self, path):
+        seen.append(path)
+        return {ROOT: catalog, **dict.fromkeys(leaves, leaf)}[path]
+
+    monkeypatch.setattr(app_plan.PortalClient, "get_json", read)
+    args = ["app", str(source), "--target", TARGET]
+    review, rerun = tmp_path / "review", tmp_path / "rerun"
+    assert main([*args, "--output", str(review)]) == 0
+    if change == "extent":
+        catalog["initialExtent"]["xmin"] = 2
+    elif change == "removed":
+        catalog["layers"].pop(0)
+    elif change == "moved_to_table":
+        catalog["tables"] = [catalog["layers"].pop(0)]
+    else:
+        catalog["layers"].pop()
+    result = main([
+        *args, "--output", str(rerun), "--reviewed-plan", str(review / "plan.json")
+    ])
+    assert result == (0 if change == "sibling" else EXIT_VALIDATION_ERROR)
+    assert rerun.exists() == (change == "sibling")
+    assert seen == [ROOT, *leaves] * 2
+
+
+@pytest.mark.parametrize("catalog", [None, {}, {"layers": [{"id": 4}]}])
+def test_direct_layer_can_be_planned_when_parent_is_unreadable(monkeypatch, catalog):
+    def read(self, path):
+        if path == ROOT:
+            if catalog is None:
+                raise app_plan.PortalError("Catalog unavailable")
+            return catalog
+        assert path == ROOT + "/4"
+        return {"type": "Feature Layer", "geometryType": "esriGeometryPoint"}
+
+    monkeypatch.setattr(app_plan.PortalClient, "get_json", read)
+    inventory, action = app_plan.create_plan(ROOT + "/4", TARGET, "honua", None, None)["actions"]
+    assert action["source"] == ROOT + "/4"
+    assert set(inventory["serviceMetadataDigests"]) == {action["source"]}
+    assert any("service metadata" in h and ROOT in h for h in inventory["holds"])
+
+
 def test_map_viewer_layer_links_resolve_on_original_portal(tmp_path, monkeypatch):
     first, second, webmap, alternate = (letter * 32 for letter in "abcd")
     origin = "https://city.example/portal"
@@ -102,6 +155,8 @@ def test_map_viewer_layer_links_resolve_on_original_portal(tmp_path, monkeypatch
         },
         f"content/items/{second}": {"type": "Map Service", "url": map_layer},
         f"content/items/{second}/data": {},
+        ROOT: {"spatialReference": {"wkid": 4326}},
+        map_layer.rsplit("/", 1)[0]: {"spatialReference": {"wkid": 3857}},
         ROOT + "/4": {
             "type": "Feature Layer",
             "geometryType": "esriGeometryPoint",
@@ -254,6 +309,8 @@ def test_delivery_plan_counts_only_when_requested(
 
     def get_json(self, path, params=None):
         calls.append((path, params))
+        if path == ROOT:
+            return {"spatialReference": {"wkid": 4326}}
         if path == layer:
             return {
                 "type": "Feature Layer",
@@ -282,7 +339,7 @@ def test_delivery_plan_counts_only_when_requested(
     assert item["byWorkload"]["readOnlyMap"] == expected
     assert item["byWorkload"]["analyticalScan"] == "GeoParquet"
     assert item["featureCount"] == (count if profile and type(count) is int else None)
-    assert calls == [(layer, None)] + (
+    assert calls == [(ROOT, None), (layer, None)] + (
         [(layer + "/query", {"where": "1=1", "returnCountOnly": "true"})]
         if profile
         else []
@@ -410,7 +467,8 @@ def test_reviewed_run_supplies_published_identity(
     monkeypatch.setattr(
         app_plan.PortalClient,
         "get_json",
-        lambda *args: {
+        lambda _, url: {"serviceDescription": "Roads", "layers": [{"id": 7}]}
+        if url == ROOT else {
             "type": "Feature Layer",
             "geometryType": "esriGeometryPoint",
             "extent": {"spatialReference": {"wkid": 2926}},
@@ -928,6 +986,7 @@ def test_saved_map_viewer_uses_authored_view_and_a_single_profiled_layer(monkeyp
     }
     docs = {
         f"content/items/{item_id}": {"type": "Web Map", "title": "Survey", "extent": [[0, 0], [1, 1]]},
+        ROOT: {"spatialReference": extent["spatialReference"]},
         f"content/items/{item_id}/data": data, source_url: leaf, source_url + "/query": {"count": 3},
     }
     seen = []

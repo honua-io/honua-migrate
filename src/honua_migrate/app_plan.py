@@ -53,6 +53,7 @@ SERVICE = re.compile(
     r"""https?://[^\s"'`<>?#{}]+?/(?:FeatureServer|MapServer|ImageServer|VectorTileServer)(?:/\d+)?(?=/?(?:["'`\s<>,)]|$))""",
     re.I,
 )
+VECTOR_SERVICE = re.compile(r"(.+/(?:FeatureServer|MapServer))(?:/(\d+))?", re.I)
 # Declarative HTTP data sources can name the query endpoint as their URL and
 # supply the predicate and output fields separately. Only accept a literal
 # layer URL here. An operation with inline parameters needs separate review.
@@ -359,7 +360,10 @@ def basemap_dependencies(document: dict[str, Any]) -> list[dict[str, Any]]:
                     entry[key] = value
             for key in ("minScale", "maxScale", "opacity"):
                 value = layer.get(key)
-                if type(value) in (int, float) and 0 <= value < float("inf"):
+                if (
+                    (type(value) is int or type(value) is float)
+                    and 0 <= value < float("inf")
+                ):
                     if key != "opacity" or value <= 1:
                         entry[key] = value
             for key in ("url", "styleUrl", "templateUrl"):
@@ -603,34 +607,51 @@ def create_plan(
                 f"Unable to resolve Portal item {item}.", exit_code=EXIT_REMOTE_ERROR
             ) from exc
 
-    # A root URL refers to the service catalog. Import each spatial leaf once.
+    # Direct layer links also depend on service-level metadata. Only an explicit
+    # reference to the catalog brings its other layers into the migration.
     catalog_layers: dict[str, dict[str, Any]] = {}
-    for root in sorted(services.copy()):
-        if not re.search(r"/(?:MapServer|FeatureServer)$", root, re.I):
+    services = {_safe_url(url) for url in services}
+    roots: dict[str, set[int]] = {}
+    for url in services:
+        if match := VECTOR_SERVICE.fullmatch(url):
+            selected_ids = roots.setdefault(match[1], set())
+            if match[2] is not None:
+                selected_ids.add(int(match[2]))
+    for root, selected_ids in sorted(roots.items()):
+        expand = root in services
+        try:
+            catalog = client.get_json(root)
+        except PortalError as exc:
+            if expand:
+                raise MigrationError(
+                    "Unable to read the source service catalog.",
+                    exit_code=EXIT_REMOTE_ERROR,
+                ) from exc
+            catalog = {}
+        if not any(k in catalog for k in SERVICE_KEYS):
+            holds.add(f"Unable to verify the source service metadata at {root}.")
+            if not expand:
+                continue
+        reviewed = {
+            k: catalog[k] for k in (*SERVICE_KEYS, "capabilities", "maxRecordCount")
+            if k in catalog
+        }
+        for collection in ("layers", "tables"):
+            members = catalog.get(collection, [])
+            if not expand and isinstance(members, list):
+                # An invalid ID makes membership ambiguous even for a selected layer.
+                reviewed[collection] = [
+                    member for member in members
+                    if not isinstance(member, dict) or type(member.get("id")) is not int
+                    or member["id"] in selected_ids
+                ]
+            elif collection in catalog:
+                reviewed[collection] = members
+        service_documents[root] = plan_digest(reviewed)
+        if not expand:
             continue
         services.remove(root)
-        root = _safe_url(root)
-        try:
-            catalog = client.get_json(_safe_url(root))
-        except PortalError as exc:
-            raise MigrationError(
-                "Unable to read the source service catalog.",
-                exit_code=EXIT_REMOTE_ERROR,
-            ) from exc
         holds.add(f"Review app references to the original service root {root}.")
-        service_documents[root] = plan_digest(
-            {
-                k: catalog[k]
-                for k in (
-                    *SERVICE_KEYS,
-                    "capabilities",
-                    "maxRecordCount",
-                    "layers",
-                    "tables",
-                )
-                if k in catalog
-            }
-        )
         for entry in catalog.get("layers", []):
             if (
                 not isinstance(entry, dict)
@@ -660,10 +681,9 @@ def create_plan(
     actions: list[dict[str, Any]] = []
     formats: list[dict[str, Any]] = []
     for url in sorted(services):
-        url = _safe_url(url)
-        match = re.fullmatch(r"(.+/(?:FeatureServer|MapServer))/(\d+)", url, re.I)
-        if match:
-            service, layer = match.groups()
+        match = VECTOR_SERVICE.fullmatch(url)
+        if match and match[2] is not None:
+            service, layer_id = match.groups()
             entry = catalog_layers.get(url)
             try:
                 metadata = client.get_json(url)
@@ -694,18 +714,24 @@ def create_plan(
                     f"Review the coordinate system at {url}. "
                     "The import will use the target default."
                 )
-            layer_viewer = viewer and viewer_item and url == viewer_leaf
-            delivery = vector_delivery(client, url, geometry, mode, profile_delivery or bool(layer_viewer))
+            layer_viewer = (
+                (viewer, *viewer_item) if viewer and viewer_item and url == viewer_leaf else None
+            )
+            delivery = vector_delivery(
+                client, url, geometry, mode, profile_delivery or layer_viewer is not None
+            )
             formats.append(delivery)
             if layer_viewer and delivery["byWorkload"]["readOnlyMap"] == "gRPC":
+                deployment_view, item_info, item_data = layer_viewer
                 viewer_holds = materialize_layer_viewer(
-                    viewer.url, url, *viewer_item, metadata, viewer.checkout
+                    deployment_view.url, url, item_info, item_data, metadata,
+                    deployment_view.checkout,
                 )
                 if viewer_holds is not None:
-                    fingerprint = source_inventory(viewer.checkout)[0]
+                    fingerprint = source_inventory(deployment_view.checkout)[0]
                     holds.discard("Supply the app source checkout to generate JavaScript edits.")
                     holds.update(viewer_holds)
-            actions.append(layer_action(target, service, int(layer), srid))
+            actions.append(layer_action(target, service, int(layer_id), srid))
             if layer_viewer and delivery["byWorkload"]["readOnlyMap"] != "gRPC":
                 holds.add("Review the display format before generating a single-layer viewer. The point inventory must be small enough for an interactive feature layer.")
         else:
