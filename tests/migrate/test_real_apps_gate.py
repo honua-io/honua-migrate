@@ -42,6 +42,9 @@ def test_service_prerequisite_failure_avoids_publisher_requests(monkeypatch, tmp
         ("omit-last", "Paged target features differ"),
         ("premature-end", "Paged target features differ"),
         ("non-boolean", "invalid continuation flag"),
+        ("renamed-declaration", None),
+        ("renamed-everywhere", "Paged target features differ"),
+        ("last-page-case", "Paged target features differ"),
     ],
 )
 def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, failure):
@@ -55,7 +58,12 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
         if params.get("returnCountOnly") == "true":
             return {"count": len(expected)}
         if params.get("returnIdsOnly") == "true":
-            return {"objectIds": ids[::-1], "objectIdFieldName": "FID"}
+            declaration = (
+                "fid"
+                if mutation in {"renamed-declaration", "renamed-everywhere"}
+                else "FID"
+            )
+            return {"objectIds": ids[::-1], "objectIdFieldName": declaration}
         assert params["orderByFields"] == "FID ASC"
         assert params["outFields"] == "FID" and params["returnGeometry"] == "false"
         offset, size = params["resultOffset"], params["resultRecordCount"]
@@ -69,8 +77,14 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
             more = False
         if mutation == "non-boolean":
             more = "true"
+        key = (
+            "fid"
+            if mutation == "renamed-everywhere"
+            or (offset and mutation == "last-page-case")
+            else "FID"
+        )
         return {
-            "features": [{"attributes": {"FID": value}} for value in rows],
+            "features": [{"attributes": {key: value}} for value in rows],
             "exceededTransferLimit": more,
         }
 
@@ -79,16 +93,23 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
 
     def verify():
         municipal.verify_target_ids(
-            "http://localhost/query", {"X-API-Key": "synthetic"}, set(expected), report
+            "http://localhost/query",
+            {"X-API-Key": "synthetic"},
+            set(expected),
+            "FID",
+            report,
         )
 
     if failure:
         with pytest.raises(municipal.QualificationBlocked, match=failure):
             verify()
+        assert report.get("sourceIdProjectionVerified") is not True
     else:
         verify()
         assert offsets == [0, 3]
         assert report["targetIdPages"] == 2
+        assert report["sourceIdProjectionVerified"] is True
+        assert report["targetIdFieldMatches"] is (mutation != "renamed-declaration")
     assert report["targetRecords"] == 5
     assert (
         report["missingTargetIds"]
@@ -107,6 +128,8 @@ def test_municipal_readback_requires_every_published_id(monkeypatch, mutation, f
         (("targetRecords",), 2),
         (("targetIdPages",), 1),
         (("targetIdPages",), None),
+        (("targetIdFieldMatches",), False),
+        (("sourceIdProjectionVerified",), None),
         (("missingTargetIds",), False),
         (("targetRecords",), 3.0),
         (
@@ -162,6 +185,8 @@ def garden_report():
         "sourceComparison": {"sourceRecords": 3},
         "targetRecords": 3,
         "targetIdPages": 2,
+        "targetIdFieldMatches": True,
+        "sourceIdProjectionVerified": True,
         "missingTargetIds": 0,
         "unexpectedTargetIds": 0,
         "comparison": {"status": "passed", "verifiedQueries": 4},

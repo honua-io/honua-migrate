@@ -115,8 +115,9 @@ def compare_download(case):
     return result, ids, oid
 
 
-def verify_target_ids(query, headers, expected, report):
+def verify_target_ids(query, headers, expected, source_oid, report):
     params = {"f": "json", "where": "1=1"}
+    report["sourceIdProjectionVerified"] = False
     count = read_json(
         query, headers=headers, params={**params, "returnCountOnly": "true"}
     ).get("count")
@@ -126,14 +127,12 @@ def verify_target_ids(query, headers, expected, report):
     inventory = read_json(
         query, headers=headers, params={**params, "returnIdsOnly": "true"}
     )
+    report["targetIdFieldMatches"] = inventory.get("objectIdFieldName") == source_oid
     target_ids = published_ids(inventory)
     report["missingTargetIds"] = len(expected - target_ids)
     report["unexpectedTargetIds"] = len(target_ids - expected)
     if target_ids != expected:
         raise QualificationBlocked("Target object IDs differ from the live source.")
-    oid = inventory.get("objectIdFieldName")
-    if not isinstance(oid, str) or not oid:
-        raise QualificationBlocked("Target object ID field is unavailable.")
     # Even small city layers must exercise the same offset boundary as a client.
     page_size = min(32, max(1, (count + 1) // 2))
     ordered = sorted(expected)
@@ -145,9 +144,9 @@ def verify_target_ids(query, headers, expected, report):
             headers=headers,
             params={
                 **params,
-                "outFields": oid,
+                "outFields": source_oid,
                 "returnGeometry": "false",
-                "orderByFields": oid + " ASC",
+                "orderByFields": source_oid + " ASC",
                 "resultOffset": offset,
                 "resultRecordCount": page_size,
             },
@@ -156,12 +155,11 @@ def verify_target_ids(query, headers, expected, report):
         if not isinstance(rows, list) or len(rows) > page_size:
             raise QualificationBlocked("Target feature page is invalid.")
         actual = [
-            row["attributes"].get(oid)
+            row["attributes"].get(source_oid)
             if isinstance(row, dict) and isinstance(row.get("attributes"), dict)
             else None
             for row in rows
         ]
-        report["targetIdPages"] += 1
         end = offset + len(actual)
         if (
             any(type(i) is not int for i in actual)
@@ -176,11 +174,13 @@ def verify_target_ids(query, headers, expected, report):
             raise QualificationBlocked(
                 "Target feature page has an invalid continuation flag."
             )
+        report["targetIdPages"] += 1
         if not more:
             if end != count:
                 raise QualificationBlocked(
                     "Paged target features differ from the live source."
                 )
+            report["sourceIdProjectionVerified"] = True
             break
         if not actual:
             raise QualificationBlocked("Target feature paging did not terminate.")
@@ -227,6 +227,8 @@ def municipal_qualified(report):
         and report.get("targetRecords") == source_count
         and report.get("missingTargetIds") == 0
         and report.get("unexpectedTargetIds") == 0
+        and report.get("targetIdFieldMatches") is True
+        and report.get("sourceIdProjectionVerified") is True
         and report.get("targetIdPages", 0) >= min(2, source_count)
         and all(
             stages.get(step) == "passed"
@@ -450,6 +452,7 @@ def run(args, out, report):
             f"{target}/rest/services/{path}/FeatureServer/{binding['layerId']}/query",
             {"X-API-Key": os.environ["HONUA_API_KEY"]},
             source_ids,
+            source_oid,
             report,
         )
         if garden and report["nativeBrowser"] != "passed":
