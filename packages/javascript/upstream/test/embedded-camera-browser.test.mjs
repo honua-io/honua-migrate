@@ -259,17 +259,25 @@ for (const scenario of ["offscreen polygon", "bounded source"]) {
   });
 }
 
-test("a state-plane tile cache reports its unsupported coordinate system before fetching tiles", async () => {
-  const page = await browser.newPage();
-  try {
-    const requests = await openVectorViewer(page, {wkid:2926});
-    assert.match(await page.getByRole("alert").innerText(), /tile coordinate system/);
-    assert(!requests.some(path => path.endsWith(".pbf")));
-    await page.locator('path[data-object-id="7"]').waitFor({state:"attached"});
-  } finally {
-    await page.close();
-  }
-});
+for (const hasTouch of [false, true]) {
+  test("a state-plane cache reports its unsupported CRS while markers remain interactive on " + (hasTouch ? "mobile" : "desktop"), async () => {
+    const page = await browser.newPage({hasTouch, viewport:hasTouch ? {width:390,height:844} : {width:1200,height:800}});
+    try {
+      const requests = await openVectorViewer(page, {wkid:2926});
+      const alert = page.getByRole("alert");
+      assert.match(await alert.innerText(), /tile coordinate system/);
+      await page.evaluate(() => window.qualificationMap.setView([40,100],8,{animate:false}));
+      const marker = page.locator('path[data-object-id="7"]');
+      if (hasTouch) await marker.tap();
+      else await marker.click();
+      await page.getByRole("heading",{name:"Site"}).waitFor();
+      assert.match(await alert.innerText(), /tile coordinate system/);
+      assert(!requests.some(path => path.endsWith(".pbf")));
+    } finally {
+      await page.close();
+    }
+  });
+}
 
 test("a style-only reference with a different tile template cannot paint", async () => {
   const page = await browser.newPage();

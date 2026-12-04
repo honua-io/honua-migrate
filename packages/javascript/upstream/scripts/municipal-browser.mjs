@@ -411,6 +411,49 @@ export function checkPublishedMarkers(page, inventory, activate, observe) {
   return checkGardenMarkers(page, [west, south, east, north], [points], activate, observe, camera);
 }
 
+async function verifySeattleBasemap(page, basemaps, seattle, diagnostics) {
+  await page.locator('#map[aria-busy="false"]').waitFor({timeout:45000});
+  const status = await page.locator("#status").innerText();
+  diagnostics.requestedStyles = basemaps.styleLayers.size;
+  diagnostics.basemapStatus = status.includes("tile coordinate system") ? "unsupportedTileCrs" : !status ? "clear" : status.includes("No vector basemap tiles") ? "noTiles" :
+    status.includes("did not finish drawing") ? "timeout" : status.includes("resources could not be loaded") ? "resource" :
+    status.includes("source basemap") ? "unsupported" : "error";
+  const rendered = await page.evaluate(() => {
+    const map = window.qualificationMap, features = {};
+    const viewport = map.getContainer().getBoundingClientRect();
+    map.eachLayer(layer => {
+      const renderer = layer.getMaplibreMap?.();
+      if (!renderer) return;
+      const canvas = renderer.getCanvas().getBoundingClientRect();
+      const box = [[viewport.left-canvas.left,viewport.top-canvas.top], [viewport.right-canvas.left,viewport.bottom-canvas.top]];
+      features[layer.options.pane] = {
+        count:renderer.queryRenderedFeatures(box).length,
+        layers:renderer.getStyle().layers.map(layer => layer.id),
+      };
+    });
+    return features;
+  });
+  diagnostics.basemapFeatures = Object.fromEntries(Object.entries(rendered).map(([pane, data]) => [pane, data.count]));
+  assert.equal(diagnostics.basemapStatus, "clear");
+  assert.equal(basemaps.styleLayers.size, seattle.basemaps.length);
+  for (const {styleUrl,isReference} of seattle.basemaps) {
+    const pane = rendered[isReference ? "basemapReference" : "tilePane"];
+    assert(pane?.count > 0);
+    assert(JSON.stringify(pane.layers) === JSON.stringify(basemaps.styleLayers.get(styleUrl)),
+      "Rendered style layers do not match the publisher's pane");
+  }
+  diagnostics.basemapStylesMatched = true;
+  const cityCredit = page.locator("footer").getByText(/Seattle/i).filter({visible:true}).first();
+  await cityCredit.waitFor({state:"visible"});
+  diagnostics.cityCreditVisible = true;
+  diagnostics.basemapPaint = {};
+  for (const pane of ["tile-pane", "basemap-reference-pane"]) {
+    const fraction = await visiblePaintFraction(page, page.locator("#map"), page.locator(".leaflet-" + pane));
+    diagnostics.basemapPaint[pane] = fraction;
+    assert(fraction > 0.0001, "Each publisher basemap layer must visibly paint in the opening viewport");
+  }
+}
+
 async function verifyTarget(page, {selectionFile, profile, activate, mark, inventory, diagnostics}) {
   const [binding] = Object.values(JSON.parse(process.env.HONUA_MIGRATION_BINDINGS));
   const endpoint = process.env.HONUA_MIGRATION_TARGET.replace(/\/$/,"") + rpcPath;
@@ -541,51 +584,16 @@ async function verifyTarget(page, {selectionFile, profile, activate, mark, inven
   }
   const {samples: selected, predicates, points, extent} = seattle;
   mark("targetBasemap");
-  await page.locator('#map[aria-busy="false"]').waitFor({timeout:45000});
-  const status = await page.locator("#status").innerText();
-  diagnostics.requestedStyles = basemaps.styleLayers.size;
-  diagnostics.basemapStatus = status.includes("tile coordinate system") ? "unsupportedTileCrs" : !status ? "clear" : status.includes("No vector basemap tiles") ? "noTiles" :
-    status.includes("did not finish drawing") ? "timeout" : status.includes("resources could not be loaded") ? "resource" :
-    status.includes("source basemap") ? "unsupported" : "error";
-  const rendered = await page.evaluate(() => {
-    const map = window.qualificationMap, features = {};
-    const viewport = map.getContainer().getBoundingClientRect();
-    map.eachLayer(layer => {
-      const renderer = layer.getMaplibreMap?.();
-      if (!renderer) return;
-      const canvas = renderer.getCanvas().getBoundingClientRect();
-      const box = [[viewport.left-canvas.left,viewport.top-canvas.top], [viewport.right-canvas.left,viewport.bottom-canvas.top]];
-      features[layer.options.pane] = {
-        count:renderer.queryRenderedFeatures(box).length,
-        layers:renderer.getStyle().layers.map(layer => layer.id),
-      };
-    });
-    return features;
-  });
-  diagnostics.basemapFeatures = Object.fromEntries(Object.entries(rendered).map(([pane, data]) => [pane, data.count]));
-  assert.equal(diagnostics.basemapStatus, "clear");
-  assert.equal(basemaps.styleLayers.size, seattle.basemaps.length);
-  for (const {styleUrl,isReference} of seattle.basemaps) {
-    const pane = rendered[isReference ? "basemapReference" : "tilePane"];
-    assert(pane?.count > 0);
-    assert(JSON.stringify(pane.layers) === JSON.stringify(basemaps.styleLayers.get(styleUrl)),
-      "Rendered style layers do not match the publisher's pane");
-  }
-  diagnostics.basemapStylesMatched = true;
-  const cityCredit = page.locator("footer").getByText(/Seattle/i).filter({visible:true}).first();
-  await cityCredit.waitFor({state:"visible"});
-  diagnostics.cityCreditVisible = true;
-  diagnostics.basemapPaint = {};
-  for (const pane of ["tile-pane", "basemap-reference-pane"]) {
-    const fraction = await visiblePaintFraction(page, page.locator("#map"), page.locator(".leaflet-" + pane));
-    diagnostics.basemapPaint[pane] = fraction;
-    assert(fraction > 0.0001, "Each publisher basemap layer must visibly paint in the opening viewport");
+  try {
+    await verifySeattleBasemap(page, basemaps, seattle, diagnostics);
+    diagnostics.basemapVerified = true;
+  } catch {
+    diagnostics.basemapVerified = false;
   }
   mark("targetMarkers");
   const markers = i => page.locator('path[data-overlay="' + overlays[i] + '"]');
   await until(async () => {
-    assert.equal(blocked + errors, 0);
-    assert.equal(await page.locator("#status").textContent(), "");
+    assert.equal(network.rpcError + network.pageError, 0);
     return (await markers(0).count()) && (await markers(1).count());
   });
   mark("targetPointGeometry");
@@ -629,6 +637,7 @@ async function verifyTarget(page, {selectionFile, profile, activate, mark, inven
     await activate(selectedMarker);
     const panel = page.locator(".leaflet-popup-content");
     samples.push([selected[i][0], ...await popup(panel, "h2", "table tr")]);
+    assert.deepEqual(samples.at(-1), selected[i]);
     await activate(page.locator(".leaflet-popup-close-button"));
     await panel.waitFor({state:"detached"});
   }
@@ -653,6 +662,7 @@ async function verifyTarget(page, {selectionFile, profile, activate, mark, inven
   await until(async () => (await path()) !== start);
   await activate(page.getByRole("button",{name:"Zoom out",exact:true}));
   await until(async () => (await path()) === start);
+  mark("targetNetwork");
   assert.equal(blocked + errors, 0);
   assert(reads.every(r => predicates.includes(r.where)));
   return {samples, members, queries:reads.length};
@@ -663,6 +673,8 @@ export async function verifyGarden(scratch, inventory) {
   const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js","preview","--host","127.0.0.1","--port","4173","--strictPort"], {stdio:"ignore"});
   let browser, profile, diagnostics, stage = "serve";
   const results = {}, counts = {}, memberCache = new Map();
+  const verifySeattleTarget = mode !== "baseline" && !inventory.pointRows;
+  const failures = [];
   let verifiedQueries = 0;
   const mark = value => { stage = value; };
   try {
@@ -677,6 +689,7 @@ export async function verifyGarden(scratch, inventory) {
       {args:["--use-angle=swiftshader","--enable-unsafe-swiftshader"]} : {});
     for (const [name, options] of Object.entries(profiles)) {
       profile = name;
+      stage = "viewport";
       diagnostics = {};
       const context = await browser.newContext({...options, serviceWorkers:"block"});
       try {
@@ -691,6 +704,11 @@ export async function verifyGarden(scratch, inventory) {
         if (results.desktop) assert.deepEqual(members, results.desktop.members);
         results[name] = {samples, members};
         counts[name] = {overlayCounts:members.map(rows => rows.length), verifiedQueries:queries};
+        if (verifySeattleTarget) {
+          counts[name].overlayVerified = true;
+          counts[name].basemapVerified = diagnostics.basemapVerified;
+          if (!diagnostics.basemapVerified) failures.push({profile, stage:"targetBasemap", diagnostics});
+        }
         if (inventory.pointRows) {
           results[name].initialIds = initialIds;
           counts[name].initialInView = initialIds.length;
@@ -707,10 +725,15 @@ export async function verifyGarden(scratch, inventory) {
         }
         if (mode !== "baseline") counts[name].paintedMarkers = diagnostics.paintedMarkers;
         verifiedQueries += queries;
+      } catch (error) {
+        if (!verifySeattleTarget) throw error;
+        const line = error.stack?.match(/municipal-browser\.mjs:(\d+)/)?.[1];
+        failures.push({profile, stage, line, diagnostics});
       } finally {
         await context.close();
       }
     }
+    if (failures.length) throw new Error("Seattle browser qualification failed");
     const behaviorDigest = createHash("sha256").update(JSON.stringify(results)).digest("hex");
     if (process.env.HONUA_MIGRATION_EVIDENCE) {
       await writeFile(process.env.HONUA_MIGRATION_EVIDENCE, JSON.stringify({behaviorDigest,verifiedQueries}), {flag:"wx"});
@@ -718,7 +741,10 @@ export async function verifyGarden(scratch, inventory) {
     await writeFile(join(scratch, mode + "-checks.json"), JSON.stringify({stage:"passed", devices:counts}));
   } catch (error) {
     const line = error.stack?.match(/municipal-browser\.mjs:(\d+)/)?.[1];
-    await writeFile(join(scratch, mode + "-checks.json"), JSON.stringify({profile,stage,line,devices:counts,diagnostics}));
+    const failure = failures[0] ?? {profile, stage, line, diagnostics};
+    await writeFile(join(scratch, mode + "-checks.json"), JSON.stringify({
+      ...failure, devices:counts, ...(failures.length ? {failures} : {}),
+    }));
     throw error;
   } finally {
     await browser?.close();
