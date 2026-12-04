@@ -204,21 +204,12 @@ new ResizeObserver(() => {
   map.invalidateSize({pan:false});
   map.setView(center,map.getZoom(),{reset:true});
 }).observe(map.getContainer());
-function popup(title,fields,attrs,descriptionField) {
-  const article = document.createElement("article");
-  const heading = document.createElement("h2");
-  heading.textContent = title;
-  article.append(heading);
-  if (descriptionField) {
-    const body = document.createElement("p");
-    body.textContent = attrs[descriptionField.toLowerCase()] ?? "";
-    article.append(body);
-    return article;
-  }
+function popupTable(fields,attrs) {
   const table = document.createElement("table");
   for (const [key,label] of fields) {
     const row = table.insertRow();
     const header = document.createElement("th");
+    header.scope = "row";
     header.textContent = label;
     row.append(header);
     const cell = row.insertCell();
@@ -231,7 +222,52 @@ function popup(title,fields,attrs,descriptionField) {
       cell.replaceChildren(link);
     }
   }
-  article.append(table);
+  return table;
+}
+function popupText(parent,nodes) {
+  for (const node of nodes) {
+    if (typeof node === "string") {
+      parent.append(node);
+      continue;
+    }
+    if (!["p","a","strong","b","em","i","br"].includes(node.tag)) throw Error("Unsupported popup text");
+    const el = document.createElement(node.tag);
+    if (node.tag === "a") {
+      const href = new URL(node.href);
+      if (!["https:","http:"].includes(href.protocol) || href.username || href.password) throw Error("Unsupported popup link");
+      el.href = href.href;
+      el.target = node.target === "_blank" ? "_blank" : "_self";
+      const rel = (node.rel || "").split(" ").filter(value => ["nofollow","ugc","noopener","noreferrer"].includes(value));
+      if (el.target === "_blank") rel.push("noopener","noreferrer");
+      el.rel = [...new Set(rel)].join(" ");
+    }
+    if (node.tag === "p" && ["left","right","center","justify"].includes(node.align)) el.style.textAlign = node.align;
+    popupText(el,node.children);
+    parent.append(el);
+  }
+}
+function popup(title,spec,attrs) {
+  const article = document.createElement("article");
+  function appendText(tag,text) {
+    const element = document.createElement(tag);
+    element.textContent = text;
+    article.append(element);
+  }
+  appendText("h2",title);
+  if (spec.descriptionField) appendText("p",attrs[spec.descriptionField.toLowerCase()] ?? "");
+  else if (spec.popupSections) {
+    for (const section of spec.popupSections) {
+      if (section.type === "text") {
+        const body = document.createElement("div");
+        popupText(body,section.nodes);
+        article.append(body);
+      } else if (section.type === "fields") {
+        if (section.title) appendText("h3",section.title);
+        if (section.description) appendText("p",section.description);
+        article.append(popupTable(section.fields,attrs));
+      }
+    }
+  } else article.append(popupTable(spec.fields,attrs));
   return article;
 }
 async function addOverlay(spec) {
@@ -287,7 +323,7 @@ async function addOverlay(spec) {
         marker.getElement().dataset.overlay = spec.title;
         marker.getElement().dataset.objectId = String(id);
       });
-      marker.bindPopup(() => popup(name,spec.fields,attrs,spec.descriptionField)).addTo(group);
+      marker.bindPopup(() => popup(name,spec,attrs)).addTo(group);
     }
     if (!page.exceededTransferLimit) break;
     if (!page.features.length) throw Error("Incomplete feature pagination");

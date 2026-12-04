@@ -45,6 +45,18 @@ before(async () => {
   });
   assert.equal(typeof html.html, "string");
   await writeFile(join(root, "index.html"), html.html);
+  const guide = {
+    tag:"a", href:"https://guide.example.test/stations/", target:"_blank", rel:"ugc nofollow",
+    children:[{tag:"strong", children:["Field guide"]}],
+  };
+  const popupSections = [
+    {type:"fields", title:"Observations", fields:[["NAME","Station name"]]},
+    {type:"text", nodes:[{tag:"p", align:"center", children:[guide," & notes"]}]},
+    {type:"fields", fields:[["OID","Identifier"]]},
+  ];
+  const popupConfig = {...config, layers:[{...layer,popupSections}]};
+  const ordered = convertEmbeddedMap(source.replace(JSON.stringify(config),JSON.stringify(popupConfig)), "http://127.0.0.1", bindings);
+  await writeFile(join(root,"popup.html"),ordered.html);
   const tileUrl = name => "https://tiles.example.test/" + name + "/MapServer";
   const tiledConfig = {...config, basemapLayers: [
     {url: tileUrl("regional"), maxScale: 4700000},
@@ -78,7 +90,7 @@ before(async () => {
   await build({
     root, configFile: false, logLevel: "error",
     resolve: { alias: {leaflet, "@honua/sdk/grpc-web": sdk} },
-    build: {target: "esnext", rollupOptions: {input: ["index.html", "tiled.html", "unsupported.html", "roundtrip.html", "vector.html"].map(name => join(root, name))}},
+    build: {target: "esnext", rollupOptions: {input: ["index.html", "tiled.html", "unsupported.html", "roundtrip.html", "vector.html", "popup.html"].map(name => join(root, name))}},
   });
   server = await preview({root, configFile: false, logLevel: "error", preview: {host: "127.0.0.1", port: 0}});
   url = "http://127.0.0.1:" + server.httpServer.address().port;
@@ -240,6 +252,28 @@ async function openVectorViewer(page, {brokenReference = false, alternateTemplat
 }
 
 for (const [profile,options] of [["desktop",{viewport:{width:1200,height:800}}],["touch",devices["Pixel 7"]]]) {
+  test("ordered popup preserves tables and a rich text link on " + profile, async () => {
+    const page = await browser.newPage(options);
+    try {
+      await syntheticTileServices(page,{path:"/popup.html", readFeatures:() => ({objectIdFieldName:"OID",
+        features:[{attributes:{OID:17, NAME:"Survey site"},geometry:{x:30.5,y:30.5}}]})});
+      const marker = page.locator('path[data-object-id="17"]');
+      if (options.hasTouch) await marker.tap(); else await marker.click();
+      const article = page.getByRole("article");
+      await article.waitFor();
+      assert.deepEqual(await article.evaluate(el => [...el.children].map(node => node.tagName)),["H2","H3","TABLE","DIV","TABLE"]);
+      assert.deepEqual(await article.getByRole("rowheader").allTextContents(),["Station name","Identifier"]);
+      assert.deepEqual(await article.getByRole("cell").allTextContents(),["Survey site","17"]);
+      const link = article.getByRole("link",{name:"Field guide"});
+      assert.equal(await link.getAttribute("href"),"https://guide.example.test/stations/");
+      assert.equal(await link.getAttribute("target"),"_blank");
+      assert.deepEqual((await link.getAttribute("rel")).split(" ").sort(),["nofollow","noopener","noreferrer","ugc"]);
+      assert.equal(await link.locator("strong").textContent(),"Field guide");
+      assert.equal(await article.locator("p").innerText(),"Field guide & notes");
+      assert.equal(await article.locator("p").evaluate(el => getComputedStyle(el).textAlign),"center");
+    } finally { await page.close(); }
+  });
+
   test("two vector styles paint a shared tile below and above a clickable feature on " + profile, async () => {
     const page = await browser.newPage(options);
     try {

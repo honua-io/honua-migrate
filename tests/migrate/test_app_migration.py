@@ -15,10 +15,25 @@ from honua_migrate.contracts import (
     EXIT_UNAVAILABLE,
     EXIT_VALIDATION_ERROR,
 )
+from honua_migrate.viewer_popup import popup_content
 
 ROOT = "https://source.example/rest/services/roads/FeatureServer"
 TARGET = "https://honua.example"
 JOB = "b28a7381-0ea9-4992-9784-667dc23f9b23"
+
+
+@pytest.mark.parametrize("markup", [
+    '<p style="display:none">Hidden label</p>',
+    '<a href="mailto:info@example.test">Contact</a>',
+    '<a href="https://guide.example.test/" onclick="openGuide()">Guide</a>',
+    '<a>Missing link</a>',
+    '<p><strong>Unbalanced</p>',
+    '<strong>&#123;SITE_NAME&#125;</strong>',
+    '<a href="https://guide.example.test/&#123;SITE_ID&#125;">Guide</a>',
+])
+def test_unsupported_popup_text_requires_review(markup):
+    with pytest.raises(ValueError):
+        popup_content({"popupElements": [{"type": "text", "text": markup}]}, {})
 
 
 def test_portal_graph_and_catalog(tmp_path, monkeypatch):
@@ -1009,6 +1024,30 @@ def test_saved_map_viewer_uses_authored_view_and_a_single_profiled_layer(monkeyp
         assert (spec["title"], spec["where"], spec["minScale"]) == ("Survey sites", "(status=1) AND (category=2)", 200000)
         assert spec["fields"] == [["name", "Site name"]] and spec["visible"]
     assert not checkout.exists()
+
+    popup = layer["popupInfo"]
+    popup["description"] = "Legacy text"
+    popup["popupElements"] = [
+        {"type": "fields", "title": "Station"},
+        {"type": "text", "text": '<p style="text-align:center;"><a href="https://survey.example.test/guide/" target="_blank" rel="ugc nofollow"><strong>Guide</strong></a> &amp; notes</p>'},
+        {"type": "fields", "fieldInfos": [{"fieldName": "name", "label": "Recorded as"}]},
+        {"type": "text"},
+    ]
+    with app_source.resolved_app(url, None) as (app, source):
+        app_plan.create_plan(app, TARGET, "honua-native", source, None)
+        checkout = app_plan.local_checkout(app, source)
+        html = (checkout / "index.html").read_text()
+        spec, = json.loads(html.split('id="honua-embed-map">')[1].split("</script>")[0])["layers"]
+        assert spec["popupSections"] == [
+            {"type": "fields", "title": "Station", "fields": [["name", "Site name"]]},
+            {"type": "text", "nodes": [{"tag": "p", "align": "center", "children": [
+                {"tag": "a", "href": "https://survey.example.test/guide/", "target": "_blank", "rel": "ugc nofollow",
+                 "children": [{"tag": "strong", "children": ["Guide"]}]}, " & notes",
+            ]}]},
+            {"type": "fields", "fields": [["name", "Recorded as"]]},
+            {"type": "text", "nodes": ["Legacy text"]},
+        ]
+    del popup["description"], popup["popupElements"]
 
     # Cached raster basemaps stay in draw order and are never crawled during planning.
     base_url = "https://tiles.example.test/atlas/MapServer"

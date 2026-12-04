@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .contracts import MigrationError
 from .published_metadata import read_json
 from .services.geoservices_rest import _safe_url
+from .viewer_popup import popup_content
 
 _OPTIONS = set(
     "webmap extent home zoom previewImage scale search searchextent legend disable_scroll theme".split()
@@ -41,7 +42,7 @@ def rgba(value):
     )
 
 
-def overlay(layer):
+def overlay(layer, field_schema=None):
     if not isinstance(layer, dict) or layer.get("layerType") != "ArcGISFeatureLayer":
         raise ValueError
     source = layer["url"].rstrip("/")
@@ -74,30 +75,13 @@ def overlay(layer):
     ):
         raise ValueError
     popup = layer["popupInfo"]
-    elements = popup.get("popupElements", [])
     if (
-        popup.get("description")
-        or popup.get("mediaInfos")
+        popup.get("mediaInfos")
         or popup.get("expressionInfos")
         or popup.get("showAttachments")
         or layer.get("disablePopup")
-        or (
-            elements
-            and (
-                len(elements) != 1
-                or elements[0].get("type") != "fields"
-                or elements[0].get("title")
-                or elements[0].get("description")
-            )
-        )
-    ):
-        raise ValueError
-    fields = (elements[0] if elements else popup)["fieldInfos"]
-    visible = [f for f in fields if f.get("visible", True)]
-    if (
-        not all(isinstance(v, str) and v for v in (layer["title"], popup["title"]))
+        or not all(isinstance(v, str) and v for v in (layer["title"], popup["title"]))
         or not isinstance(definition.get("definitionExpression", ""), str)
-        or any(f.get("format") or not isinstance(f["fieldName"], str) for f in visible)
     ):
         raise ValueError
     return {
@@ -106,7 +90,7 @@ def overlay(layer):
         "where": definition.get("definitionExpression") or "1=1",
         "visible": layer.get("visibility", True),
         "popup": popup["title"],
-        "fields": [[f["fieldName"], f.get("label") or f["fieldName"]] for f in visible],
+        **popup_content(popup, field_schema or {}),
         "size": symbol["size"],
         "fill": symbol["color"],
         "stroke": outline["color"],
@@ -368,12 +352,11 @@ def materialize_layer_viewer(url, source, item, data, leaf, root):
             return None
         popup.pop("showAttachments", None)
         description_field = None
-        if popup.get("description"):
+        if popup.get("description") and not popup.get("popupElements"):
             match = re.fullmatch(r"\{([A-Za-z_][\w]*)\}", popup["description"])
             if (
                 not match
                 or fields.get(match[1], {}).get("type") != "esriFieldTypeString"
-                or popup.get("popupElements")
             ):
                 return None
             description_field = match[1]
@@ -404,7 +387,8 @@ def materialize_layer_viewer(url, source, item, data, leaf, root):
                     "drawingInfo": drawing,
                     "definitionExpression": " AND ".join(f"({v})" for v in predicates),
                 },
-            }
+            },
+            fields,
         )
         # Raw gRPC values do not express subtype domains or the viewer's date formatting.
         referenced = {k for k, _ in spec["fields"]} | set(re.findall(r"\{([^{}]+)\}", popup["title"]))
@@ -418,12 +402,6 @@ def materialize_layer_viewer(url, source, item, data, leaf, root):
             for k in referenced
         ):
             return None
-        elements = popup.get("popupElements")
-        infos = (elements[0] if elements else popup)["fieldInfos"]
-        labels = {info["fieldName"]: info.get("label") for info in infos if info.get("visible", True)}
-        for pair in spec["fields"]:
-            name = pair[0]
-            pair[1] = labels[name] or fields[name].get("alias") or name
         if description_field:
             spec["descriptionField"] = description_field
         for key in ("minScale", "maxScale"):
