@@ -42,7 +42,7 @@ const DISPOSITION_LABELS = {
 const DISPOSITION_DESCRIPTIONS = {
   automated:
     "The `honua-js-migrate` codemod deterministically rewrites the import and safe constructor call sites to a " +
-    "Honua compat shim from `@honua/sdk-esri-compat`. Unsafe option literals fall through to an annotated manual TODO.",
+    "Honua compat shim from `@honua/sdk-client-compat`. Unsafe option literals fall through to an annotated manual TODO.",
   "compat-shim":
     "A Honua compat shim exists and the codemod rewrites to it, but the widget carries a large interaction " +
     "surface. Treat the migration as assisted and verify app-specific behavior by hand.",

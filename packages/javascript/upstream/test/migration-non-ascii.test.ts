@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { runEsriCompatCodemod } from "../src/migration/codemod.js";
+import { runClientMigrationCodemod } from "../src/migration/codemod.js";
 import { getJsParityMatrix, summarizeJsParityMatrix } from "../src/migration/parity-matrix.js";
 import { buildJsMigrationReport } from "../src/migration/report.js";
 
@@ -56,7 +56,7 @@ describe("non-ASCII string literals restored after the engine import", () => {
       "utf8",
     );
 
-    const codemodResult = runEsriCompatCodemod({
+    const codemodResult = runClientMigrationCodemod({
       rootDir: root,
       target: "honua-maplibre",
       write: true,

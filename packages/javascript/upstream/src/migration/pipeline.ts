@@ -7,7 +7,7 @@ import path from "node:path";
 import {
   COMPAT_DEPENDENCY_RANGE,
   type CodemodTarget,
-  runEsriCompatCodemod,
+  runClientMigrationCodemod,
   STALE_COMPAT_DEPENDENCY_RANGES,
   unmanagedCompatDeclarations,
   unmanagedSdkDeclarations,
@@ -34,7 +34,7 @@ import { type ArcGisDependencySection, scanArcGisUsage } from "./scanner.js";
 export const JS_MIGRATION_PLAN_SCHEMA_VERSION = "honua.js-migration-plan.v1";
 export const JS_MIGRATION_PIPELINE_REPORT_SCHEMA_VERSION = "honua.js-migration-pipeline.v1";
 
-const DEFAULT_COMPAT_IMPORT_PATH = "@honua/sdk-esri-compat";
+const DEFAULT_COMPAT_IMPORT_PATH = "@honua/sdk-client-compat";
 const SKIP_DIRS = new Set(["node_modules", "dist", ".git"]);
 const MANIFEST = "package.json";
 const DEPENDENCY_SECTIONS: readonly ArcGisDependencySection[] = [
@@ -51,13 +51,13 @@ const NPM_SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9:._-]*$/;
 /** Packages the honua-compat output imports, at the ranges this engine is built and tested against. */
 export const HONUA_COMPAT_RUNTIME_DEPENDENCIES: Readonly<Record<string, string>> = {
   "@honua/sdk": COMPAT_DEPENDENCY_RANGE,
-  "@honua/sdk-esri-compat": COMPAT_DEPENDENCY_RANGE,
+  "@honua/sdk-client-compat": COMPAT_DEPENDENCY_RANGE,
 };
 
 export const SDK_JS_OPTIONAL_GRPC_PEERS_ISSUE = "https://github.com/honua-io/honua-sdk-js/issues/1715";
 
 /**
- * Optional gRPC peers of `@honua/sdk` that `@honua/sdk-esri-compat` imports from
+ * Optional gRPC peers of `@honua/sdk` that `@honua/sdk-client-compat` imports from
  * its client (`core/client.js`, `core/grpc-adapter.js`). Bundlers such as Vite
  * fail to resolve those imports when the packages are absent, even in a
  * REST-only app, so a honua-compat migration adds them until
@@ -302,7 +302,7 @@ function prepareJsMigration(options: JsMigrationPlanOptions): PreparedJsMigratio
 
   const snapshot = readAppTree(appRoot);
   const scanReport = scanArcGisUsage(appRoot);
-  const codemodResult = runEsriCompatCodemod({ rootDir: appRoot, write: false, compatImportPath, target });
+  const codemodResult = runClientMigrationCodemod({ rootDir: appRoot, write: false, compatImportPath, target });
   const report = buildJsMigrationReport(appRoot, codemodResult, scanReport);
   const mode = report.conversion.recommendedMode;
   const converts = isConversionMode(mode);
@@ -432,7 +432,7 @@ function runCodemodOnCopy(
       fs.mkdirSync(path.dirname(fullPath), { recursive: true });
       fs.writeFileSync(fullPath, contents);
     }
-    runEsriCompatCodemod({ rootDir: stage, write: true, compatImportPath, target });
+    runClientMigrationCodemod({ rootDir: stage, write: true, compatImportPath, target });
     return readAppTree(stage);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
@@ -552,8 +552,8 @@ function planDependencyChanges(
           version,
           reason:
             name === DEFAULT_COMPAT_IMPORT_PATH
-              ? "The migrated source imports @honua/sdk-esri-compat."
-              : "@honua/sdk-esri-compat requires @honua/sdk as a peer dependency.",
+              ? "The migrated source imports @honua/sdk-client-compat."
+              : "@honua/sdk-client-compat requires @honua/sdk as a peer dependency.",
         });
       } else {
         const current = dependencySection(manifest, "dependencies")[name];
@@ -584,7 +584,7 @@ function planDependencyChanges(
           name,
           version,
           reason:
-            "@honua/sdk-esri-compat imports this optional @honua/sdk peer from its client, and bundlers fail to resolve it when it is absent, even in a REST-only app.",
+            "@honua/sdk-client-compat imports this optional @honua/sdk peer from its client, and bundlers fail to resolve it when it is absent, even in a REST-only app.",
           workaround: SDK_JS_OPTIONAL_GRPC_PEERS_ISSUE,
         });
       }

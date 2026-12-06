@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { runEsriCompatCodemod } from "../src/migration/codemod.js";
+import { runClientMigrationCodemod } from "../src/migration/codemod.js";
 import { buildJsMigrationReport } from "../src/migration/report.js";
 import { scanArcGisUsage } from "../src/migration/scanner.js";
 
@@ -22,7 +22,7 @@ function writtenPage(name: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "honua-current-sample-"));
   tempDirs.push(dir);
   fs.cpSync(path.join(CORPUS, name), dir, { recursive: true });
-  runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+  runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
   return fs.readFileSync(path.join(dir, "index.html"), "utf8");
 }
 
@@ -73,7 +73,7 @@ function linkTypecheckNodeModules(dir: string): void {
 function migrate(name: string) {
   const rootDir = path.join(CORPUS, name);
   const scanReport = scanArcGisUsage(rootDir);
-  const codemodResult = runEsriCompatCodemod({
+  const codemodResult = runClientMigrationCodemod({
     rootDir,
     write: false,
     target: "honua-compat",
@@ -109,7 +109,7 @@ describe("current ArcGIS sample corpus", () => {
     );
 
     const scanReport = scanArcGisUsage(dir);
-    const codemodResult = runEsriCompatCodemod({
+    const codemodResult = runClientMigrationCodemod({
       rootDir: dir,
       write: true,
       target: "honua-compat",
@@ -155,7 +155,7 @@ describe("current ArcGIS sample corpus", () => {
       ),
       "utf8",
     );
-    runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     const written = fs.readFileSync(path.join(dir, "nearby.ts"), "utf8");
     expect(written).toContain("geometryEngineCompat.geodesicLength");
     expect(written).toContain("PolylineCompat");
@@ -179,7 +179,7 @@ describe("current ArcGIS sample corpus", () => {
       "",
     ].join("\n");
     fs.writeFileSync(path.join(dir, "route.ts"), source, "utf8");
-    runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     expect(fs.readFileSync(path.join(dir, "route.ts"), "utf8")).toBe(source);
   });
 
@@ -202,7 +202,7 @@ describe("current ArcGIS sample corpus", () => {
       "utf8",
     );
     const scanReport = scanArcGisUsage(dir);
-    const codemodResult = runEsriCompatCodemod({
+    const codemodResult = runClientMigrationCodemod({
       rootDir: dir,
       write: true,
       target: "honua-compat",
@@ -220,7 +220,7 @@ describe("current ArcGIS sample corpus", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
-    expect(manifest.dependencies["@honua/sdk-esri-compat"]).toBe("0.2.3");
+    expect(manifest.dependencies["@honua/sdk-client-compat"]).toBe("0.3.1");
   });
 
   it("leaves Locator and a Point passed to it on Esri when the constructor is not only url", () => {
@@ -237,7 +237,7 @@ describe("current ArcGIS sample corpus", () => {
       "",
     ].join("\n");
     fs.writeFileSync(path.join(dir, "places.ts"), source, "utf8");
-    runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     const written = fs.readFileSync(path.join(dir, "places.ts"), "utf8");
     expect(written).toBe(source);
     expect(written).not.toContain("PointCompat");
@@ -300,7 +300,7 @@ describe("current ArcGIS sample corpus", () => {
       ].join("\n"),
       "utf8",
     );
-    runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     const geocode = fs.readFileSync(path.join(dir, "geocode.ts"), "utf8");
     expect(geocode).toContain("new LocatorCompat({ url: url }).addressToLocations(");
     expect(geocode).toContain("new PointCompat({ x: longitude, y: latitude })");
@@ -320,7 +320,7 @@ describe("current ArcGIS sample corpus", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
-    expect(manifest.dependencies["@honua/sdk-esri-compat"]).toBe("0.2.3");
+    expect(manifest.dependencies["@honua/sdk-client-compat"]).toBe("0.3.1");
   });
 
   it("removes a js.arcgis.com worker loader and keeps a config file that sets an api key", () => {
@@ -340,13 +340,13 @@ describe("current ArcGIS sample corpus", () => {
       ['import esriConfig from "esri/config";', 'esriConfig.apiKey = "secret";', ""].join("\n"),
       "utf8",
     );
-    runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     const workers = fs.readFileSync(path.join(dir, "workers.ts"), "utf8");
-    expect(workers).toContain('from "@honua/sdk-esri-compat"');
+    expect(workers).toContain('from "@honua/sdk-client-compat"');
     expect(workers).not.toContain("loaderScript");
     expect(workers).toContain("TODO(honua-migrate)[esri-config]");
     expect(fs.readFileSync(path.join(dir, "keyed.ts"), "utf8")).toContain('esriConfig.apiKey = "secret"');
-    expect(fs.readFileSync(path.join(dir, "keyed.ts"), "utf8")).not.toContain("@honua/sdk-esri-compat");
+    expect(fs.readFileSync(path.join(dir, "keyed.ts"), "utf8")).not.toContain("@honua/sdk-client-compat");
   });
 
   it("rewrites esri.Point after the Point value moved and keeps an unmapped type", () => {
@@ -378,7 +378,7 @@ describe("current ArcGIS sample corpus", () => {
       ].join("\n"),
       "utf8",
     );
-    runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     const types = fs.readFileSync(path.join(dir, "types.ts"), "utf8");
     expect(types).toContain("PointCompat");
     expect(types).not.toContain("esri.Point");
@@ -409,7 +409,7 @@ describe("current ArcGIS sample corpus", () => {
       ].join("\n"),
       "utf8",
     );
-    runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     const written = fs.readFileSync(path.join(dir, "map.ts"), "utf8");
     expect(written).toContain("await view.when()");
     expect(written).toContain("reactiveUtils.whenOnce(() => view.stationary)");
@@ -440,7 +440,7 @@ describe("current ArcGIS sample corpus", () => {
     ].join("\n");
     fs.writeFileSync(path.join(dir, "oauth.ts"), source, "utf8");
     const scanReport = scanArcGisUsage(dir);
-    const codemodResult = runEsriCompatCodemod({
+    const codemodResult = runClientMigrationCodemod({
       rootDir: dir,
       write: true,
       target: "honua-compat",
@@ -490,8 +490,8 @@ describe("current ArcGIS sample corpus", () => {
     const rerunDir = fs.mkdtempSync(path.join(os.tmpdir(), "honua-widget-kit-rerun-"));
     tempDirs.push(rerunDir);
     fs.cpSync(path.join(CORPUS, "intro-featurelayer"), rerunDir, { recursive: true });
-    runEsriCompatCodemod({ rootDir: rerunDir, write: true, target: "honua-compat" });
-    runEsriCompatCodemod({ rootDir: rerunDir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: rerunDir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: rerunDir, write: true, target: "honua-compat" });
     const rewrittenTwice = fs.readFileSync(path.join(rerunDir, "index.html"), "utf8");
     expect(rewrittenTwice.match(/registerHonuaWidgetKit\(/g)).toHaveLength(1);
 
@@ -540,11 +540,11 @@ describe("current ArcGIS sample corpus", () => {
     tempDirs.push(dir);
     fs.cpSync(path.join(CORPUS, "intro-featurelayer"), dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "package.json"), '{"name":"intro-featurelayer","private":true}\n');
-    const codemodResult = runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    const codemodResult = runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
-    expect(manifest.dependencies["@honua/sdk-esri-compat"]).toBe("0.2.3");
+    expect(manifest.dependencies["@honua/sdk-client-compat"]).toBe("0.3.1");
     expect(codemodResult.errors).toBeUndefined();
     const html = fs.readFileSync(path.join(dir, "index.html"), "utf8");
     const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)?.[1];
@@ -638,7 +638,7 @@ describe("current ArcGIS sample corpus", () => {
       "utf8",
     );
     const scanReport = scanArcGisUsage(dir);
-    const codemodResult = runEsriCompatCodemod({
+    const codemodResult = runClientMigrationCodemod({
       rootDir: dir,
       write: true,
       target: "honua-compat",
@@ -672,7 +672,7 @@ describe("current ArcGIS sample corpus", () => {
     fs.writeFileSync(path.join(dir, "index.html"), html, "utf8");
     fs.mkdirSync(path.join(dir, "src"));
     fs.writeFileSync(path.join(dir, "src", "main.ts"), "export const ready = true;\n", "utf8");
-    runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toContain("<arcgis-map");
   });
 
@@ -691,7 +691,7 @@ describe("current ArcGIS sample corpus", () => {
       ].join("\n"),
       "utf8",
     );
-    runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     const written = fs.readFileSync(path.join(dir, "page.js"), "utf8");
     expect(written).toContain("new MapCompat(");
     expect(written).toContain("SketchViewModel");
@@ -716,7 +716,7 @@ describe("current ArcGIS sample corpus", () => {
       "utf8",
     );
     const scanReport = scanArcGisUsage(dir);
-    const codemodResult = runEsriCompatCodemod({
+    const codemodResult = runClientMigrationCodemod({
       rootDir: dir,
       write: true,
       target: "honua-compat",
@@ -748,7 +748,7 @@ describe("current ArcGIS sample corpus", () => {
       "utf8",
     );
     const scanReport = scanArcGisUsage(dir);
-    const codemodResult = runEsriCompatCodemod({
+    const codemodResult = runClientMigrationCodemod({
       rootDir: dir,
       write: true,
       target: "honua-compat",
@@ -793,7 +793,7 @@ describe("current ArcGIS sample corpus", () => {
       ].join("\n"),
       "utf8",
     );
-    runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     expect(fs.readFileSync(path.join(dir, "portal.ts"), "utf8")).toContain("new PortalCompat({ portalUrl: url })");
     expect(fs.readFileSync(path.join(dir, "layer.ts"), "utf8")).toContain("new FeatureLayerCompat({");
   });
@@ -816,7 +816,7 @@ describe("current ArcGIS sample corpus", () => {
       ].join("\n"),
       "utf8",
     );
-    runEsriCompatCodemod({ rootDir: dir, write: true, target: "honua-compat" });
+    runClientMigrationCodemod({ rootDir: dir, write: true, target: "honua-compat" });
     const written = fs.readFileSync(path.join(dir, "draw.ts"), "utf8");
     expect(written).toContain("new Graphic(");
     expect(written).toContain("new SimpleMarkerSymbol(");
@@ -828,7 +828,7 @@ describe("current ArcGIS sample corpus", () => {
     tempDirs.push(dir);
     fs.cpSync(path.join(import.meta.dirname, "fixtures", "esri-loader-shapes-app"), dir, { recursive: true });
     const scanReport = scanArcGisUsage(dir);
-    const codemodResult = runEsriCompatCodemod({
+    const codemodResult = runClientMigrationCodemod({
       rootDir: dir,
       write: true,
       target: "honua-compat",

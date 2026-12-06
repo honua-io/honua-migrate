@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { runEsriCompatCodemod } from "../src/migration/codemod.js";
+import { runClientMigrationCodemod } from "../src/migration/codemod.js";
 import { evaluateMigrationGates } from "../src/migration/gating.js";
 import { buildJsMigrationReport } from "../src/migration/report.js";
 import { scanArcGisUsage } from "../src/migration/scanner.js";
@@ -25,7 +25,7 @@ function makeTempProject(): string {
 
 function buildReport(rootDir: string) {
   const scanReport = scanArcGisUsage(rootDir);
-  const codemodResult = runEsriCompatCodemod({
+  const codemodResult = runClientMigrationCodemod({
     rootDir,
     write: false,
     annotateTodos: false,
