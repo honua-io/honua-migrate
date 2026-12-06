@@ -26,7 +26,6 @@ export const STALE_COMPAT_DEPENDENCY_RANGES = new Set([
   "0.1.11-beta.0",
   "0.1.15",
   "^0.1.15",
-  "0.2.3",
 ]);
 
 /** Custom SDK declarations need review before changing compat's exact runtime peer. */
