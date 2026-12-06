@@ -85,7 +85,50 @@ def test_plan_verify_and_apply_ack_preflight(tmp_path: Path) -> None:
         )
         == EXIT_UNAVAILABLE
     )
-    assert json.loads(run_path.read_text(encoding="utf-8"))["outcome"] == "partial"
+    assert not run_path.exists()
+
+
+def test_apply_run_without_adapter_names_it_and_writes_no_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plan_path = tmp_path / "plan.json"
+    run_path = tmp_path / "run.json"
+    _plan(plan_path, service="arcgis")
+
+    code = main(["apply", "run", str(plan_path), "--output", str(run_path), "--yes"])
+    error = capsys.readouterr().err
+
+    assert code == EXIT_UNAVAILABLE
+    assert "No execution adapter is installed for the 'arcgis' migration service" in error
+    assert "services geoservices-rest apply" in error
+    assert not run_path.exists()
+
+
+def test_apply_resume_without_adapter_reports_the_missing_adapter(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class InterruptedExecutor:
+        def inspect(self, action: Mapping[str, Any]) -> ExecutionReceipt | None:
+            return None
+
+        def execute(self, action: Mapping[str, Any]) -> ExecutionReceipt:
+            raise InterruptedError
+
+    plan_path = tmp_path / "plan.json"
+    run_path = tmp_path / "run.json"
+    _plan(plan_path, service="geoserver")
+    with pytest.raises(MigrationError):
+        start_run(plan_path, run_path, InterruptedExecutor(), acknowledged=True)
+    monkeypatch.delitem(run_cli._EXECUTORS, "geoserver", raising=False)
+
+    code = main(["apply", "resume", str(plan_path), str(run_path), "--yes"])
+    error = capsys.readouterr().err
+
+    assert code == EXIT_UNAVAILABLE
+    assert "No execution adapter is installed for the 'geoserver' migration service" in error
+    assert "services geoserver apply" in error
 
 
 def test_reconcile_compare_exits_partial_unless_the_snapshots_match(tmp_path: Path) -> None:

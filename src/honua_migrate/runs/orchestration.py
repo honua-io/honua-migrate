@@ -47,6 +47,13 @@ class ExecutionReceipt:
     evidence: Mapping[str, Any] | None = None
 
 
+class ExecutorUnavailableError(MigrationError):
+    """The service has no usable execution adapter; nothing remote was attempted."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, exit_code=EXIT_UNAVAILABLE)
+
+
 class MigrationExecutor(Protocol):
     """Boundary implemented by a service-specific migration adapter."""
 
@@ -491,6 +498,10 @@ def _execute_one(
         store.save(completed_run)
         run.clear()
         run.update(completed_run)
+    except ExecutorUnavailableError:
+        run["outcome"] = "partial"
+        store.save(run)
+        raise
     except InterruptedError as exc:
         run["outcome"] = "partial"
         store.save(run)
@@ -599,6 +610,8 @@ def resume_run(
             if current and current.get("status") == "started":
                 try:
                     observed = executor.inspect(dict(action))
+                except ExecutorUnavailableError:
+                    raise
                 except Exception as exc:
                     raise MigrationError(
                         "Unable to inspect the incomplete migration action safely.",

@@ -11,6 +11,8 @@ import {
   STALE_COMPAT_DEPENDENCY_RANGES,
   unmanagedCompatDeclarations,
   unmanagedSdkDeclarations,
+  WIDGET_KIT_MODULE,
+  WIDGET_KIT_PACKAGE,
 } from "./codemod.js";
 import { writeOutputFilesAtomically } from "./output-writer.js";
 import { buildJsMigrationReport, type JsConversionMode, type JsMigrationReport } from "./report.js";
@@ -52,6 +54,11 @@ const NPM_SCRIPT_NAME = /^[A-Za-z0-9][A-Za-z0-9:._-]*$/;
 export const HONUA_COMPAT_RUNTIME_DEPENDENCIES: Readonly<Record<string, string>> = {
   "@honua/sdk": COMPAT_DEPENDENCY_RANGE,
   "@honua/sdk-client-compat": COMPAT_DEPENDENCY_RANGE,
+};
+
+/** The web-component kit the migrated source loads when it registers hosted widgets. */
+export const HONUA_COMPAT_WIDGET_KIT_DEPENDENCIES: Readonly<Record<string, string>> = {
+  [WIDGET_KIT_PACKAGE]: COMPAT_DEPENDENCY_RANGE,
 };
 
 export const SDK_JS_OPTIONAL_GRPC_PEERS_ISSUE = "https://github.com/honua-io/honua-sdk-js/issues/1715";
@@ -304,6 +311,7 @@ function prepareJsMigration(options: JsMigrationPlanOptions): PreparedJsMigratio
   const scanReport = scanArcGisUsage(appRoot);
   const codemodResult = runClientMigrationCodemod({ rootDir: appRoot, write: false, compatImportPath, target });
   const report = buildJsMigrationReport(appRoot, codemodResult, scanReport);
+  const registersWidgetKit = codemodResult.emittedWidgetKitRegistration === true;
   const mode = report.conversion.recommendedMode;
   const converts = isConversionMode(mode);
 
@@ -335,7 +343,7 @@ function prepareJsMigration(options: JsMigrationPlanOptions): PreparedJsMigratio
       holds.push({
         stage: "dependencies",
         message: "There is no package.json at the application root, so no dependency changes were planned.",
-        action: `Declare ${Object.keys(requiredDependencies(target)).join(", ")} in the manifest that builds this app.`,
+        action: `Declare ${Object.keys(requiredDependencies(target, registersWidgetKit)).join(", ")} in the manifest that builds this app.`,
       });
     }
   } else {
@@ -349,7 +357,9 @@ function prepareJsMigration(options: JsMigrationPlanOptions): PreparedJsMigratio
       });
       manifest = { path: MANIFEST, changed: false };
     } else {
-      dependencyChanges.push(...planDependencyChanges(parsed.value, report, mode, target, holds));
+      dependencyChanges.push(
+        ...planDependencyChanges(parsed.value, { report, mode, target, holds, registersWidgetKit }),
+      );
       const rendered = renderManifest(parsed, manifestText, dependencyChanges);
       if (rendered !== manifestText) {
         outputs.set(MANIFEST, Buffer.from(rendered, "utf8"));
@@ -439,10 +449,11 @@ function runCodemodOnCopy(
   }
 }
 
-function requiredDependencies(target: CodemodTarget): Record<string, string> {
+function requiredDependencies(target: CodemodTarget, registersWidgetKit: boolean): Record<string, string> {
   return target === "honua-compat"
     ? {
         ...HONUA_COMPAT_RUNTIME_DEPENDENCIES,
+        ...(registersWidgetKit ? HONUA_COMPAT_WIDGET_KIT_DEPENDENCIES : {}),
         ...HONUA_COMPAT_BUNDLER_WORKAROUND_DEPENDENCIES,
         ...HONUA_COMPAT_MAP_RENDERER_DEPENDENCIES,
       }
@@ -485,13 +496,17 @@ function dependencySection(manifest: ManifestObject, section: ArcGisDependencySe
   return objectField(manifest, section) as Record<string, string>;
 }
 
-function planDependencyChanges(
-  manifest: ManifestObject,
-  report: JsMigrationReport,
-  mode: JsConversionMode | null,
-  target: CodemodTarget,
-  holds: JsPlanHold[],
-): JsDependencyChange[] {
+interface DependencyPlanContext {
+  report: JsMigrationReport;
+  mode: JsConversionMode | null;
+  target: CodemodTarget;
+  holds: JsPlanHold[];
+  /** True when the migrated source calls `registerHonuaWidgetKit` with the app-platform kit. */
+  registersWidgetKit: boolean;
+}
+
+function planDependencyChanges(manifest: ManifestObject, context: DependencyPlanContext): JsDependencyChange[] {
+  const { report, mode, target, holds, registersWidgetKit } = context;
   if (mode === null) {
     const declaresCompat = DEPENDENCY_SECTIONS.some(
       (section) => dependencySection(manifest, section)[DEFAULT_COMPAT_IMPORT_PATH] !== undefined,
@@ -572,6 +587,19 @@ function planDependencyChanges(
               name === DEFAULT_COMPAT_IMPORT_PATH
                 ? "The declared range does not select the compat tarball that contains the members the codemod emits."
                 : "The previously generated SDK pin must advance with its compatible runtime peer.",
+          });
+        }
+      }
+    }
+    if (registersWidgetKit && sdkHolds.length === 0) {
+      for (const [name, version] of Object.entries(HONUA_COMPAT_WIDGET_KIT_DEPENDENCIES)) {
+        if (!declared(name)) {
+          changes.push({
+            action: "add",
+            section: "dependencies",
+            name,
+            version,
+            reason: `The migrated source registers the hosted-widget kit from ${WIDGET_KIT_MODULE}.`,
           });
         }
       }

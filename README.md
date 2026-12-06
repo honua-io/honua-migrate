@@ -272,6 +272,39 @@ wall time to exceed that budget, and a late observation does not count as succes
 waiting for a future terminal state. Unknown statuses stop with an explicit
 `unknown-status` outcome instead of being guessed or polled indefinitely.
 
+## GeoServer apply and reconciliation
+
+`honua-migrate services geoserver apply` starts the import for a reviewed,
+completed plan and, by default, prints the started job and returns. To record the
+run and compare it afterwards, pass all three reconciliation options together:
+
+| Option | Writes |
+|--------|--------|
+| `--run-out PATH` | The `MigrationRun` artifact. It is saved as `running` before waiting, so the job identity survives a timeout, then updated with the outcome. |
+| `--source-snapshot PATH` | The portable source snapshot for `reconcile compare`. |
+| `--target-snapshot PATH` | The portable target snapshot for `reconcile compare`. |
+
+With these options the command waits for the job (`--wait-timeout`,
+`--poll-interval`). The paths must differ from each other and from `--output`;
+existing files are kept unless you pass `--force`. When the server sends no
+reconciliation bundle, the snapshots carry layer and style counts only, and
+`reconcile compare` reports the other checks as skipped.
+
+The run outcome is `succeeded` only when every layer the plan marked ready was
+published. A completed job that left a layer for manual review (for example a
+source table that is not in the target database) is `partial` and exits `10`;
+`failed` and `cancelled` also exit non-zero. Then compare the run:
+
+```bash
+honua-migrate reconcile compare run.json \
+  --source source-snapshot.json --target target-snapshot.json \
+  --output reconciliation.json
+```
+
+`honua-migrate apply run` and `apply resume` need an execution adapter for the
+plan's service, and none is installed for `arcgis` or `geoserver` plans. Apply
+those plans with `services geoservices-rest apply` or `services geoserver apply`.
+
 ## Target readiness before GeoServices import
 
 `honua-migrate services geoservices-rest preflight` checks the Honua target before a long

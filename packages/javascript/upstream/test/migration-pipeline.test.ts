@@ -143,6 +143,52 @@ describe("JS migration pipeline", () => {
     }
   });
 
+  it("plans the package behind every bare specifier a migrated widget app imports", () => {
+    const app = writeApp({
+      "package.json": `${JSON.stringify({ name: "widget-app", private: true, type: "module" }, null, 2)}\n`,
+      "src/main.ts": [
+        'import Map from "@arcgis/core/Map";',
+        'import MapView from "@arcgis/core/views/MapView";',
+        'import Legend from "@arcgis/core/widgets/Legend";',
+        "",
+        'const map = new Map({ basemap: "streets-vector" });',
+        'const view = new MapView({ map, container: "view" });',
+        'export const legend = new Legend({ view, container: "legend" });',
+        "",
+      ].join("\n"),
+    });
+
+    const plan = planJsMigration({ appRoot: app });
+    const reviewCopy = path.join(tempRoot(), "review");
+    fs.cpSync(app, reviewCopy, { recursive: true });
+    const applied = gitApply(reviewCopy, plan.patch);
+    expect(applied.status, `${applied.stdout}${applied.stderr}`).toBe(0);
+    const migrated = readTree(reviewCopy);
+
+    expect(migrated["src/main.ts"]).toContain(
+      'registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"))',
+    );
+    expect(summarizeChanges(plan.dependencyChanges)).toContainEqual([
+      "add",
+      "dependencies",
+      "@honua/app-platform",
+      COMPAT_DEPENDENCY_RANGE,
+      false,
+    ]);
+    const declared = new Set(Object.keys(JSON.parse(migrated["package.json"]).dependencies));
+    const specifiers = [...migrated["src/main.ts"].matchAll(/(?:from\s+|import\()\s*"([^"./][^"]*)"/g)].map(
+      (match) => match[1],
+    );
+    expect(specifiers.length).toBeGreaterThan(0);
+    for (const specifier of specifiers) {
+      const packageName = specifier
+        .split("/")
+        .slice(0, specifier.startsWith("@") ? 2 : 1)
+        .join("/");
+      expect(declared, specifier).toContain(packageName);
+    }
+  });
+
   it("writes unified diffs with context, separate hunks, missing newlines and new files", () => {
     expect(createUnifiedDiff("src/x.ts", "a\nb\nc\nd\ne\nf\ng\nh\n", "a\nb\nc\nD\ne\nf\ng\nh\ni\n")).toBe(
       [
@@ -728,10 +774,12 @@ describe("JS migration pipeline", () => {
     expect(plan.mode).toBe("assisted-conversion");
     expect(plan.sourceChanges.map((change) => change.file)).toEqual(["src/main.ts"]);
     expect(summarizeChanges(plan.dependencyChanges)).toEqual([
-      ...COMPAT_ADDITIONS,
+      ...COMPAT_ADDITIONS.slice(0, 2),
+      ["add", "dependencies", "@honua/app-platform", COMPAT_DEPENDENCY_RANGE, false],
+      ...COMPAT_ADDITIONS.slice(2),
       ["keep", "dependencies", "@arcgis/core", "^5.0.19", false],
     ]);
-    expect(plan.dependencyChanges[6].reason).toBe(
+    expect(plan.dependencyChanges[7].reason).toBe(
       "Assisted conversion: src/selection.ts still needs the ArcGIS JS runtime.",
     );
 

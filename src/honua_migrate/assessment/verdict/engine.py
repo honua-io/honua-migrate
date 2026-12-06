@@ -35,6 +35,9 @@ _FEATURE_MAP_SERVICE_KINDS = frozenset(
     {"featureService", "mapService", "vectorTileService"}
 )
 
+_COVERAGE_DIAGNOSTIC_CODES = frozenset({"missing-permission", "rate-limited", "partial-coverage"})
+_COVERAGE_DIAGNOSTIC_SEVERITIES = frozenset({"warn", "error"})
+
 # Advanced server roles (#54) whose mere presence changes the migration story.
 # Mapped to a one-line migration note surfaced in the rationale.
 _ADVANCED_ROLE_NOTES: dict[str, str] = {
@@ -102,6 +105,21 @@ class MigrationStep:
 
 
 @dataclass(frozen=True)
+class CoverageGap:
+    """What the scan could not read, which keeps any profile from a clean ``go``.
+
+    ``unassessed_services`` counts services the server catalog listed that are
+    missing from the inventory. ``coverage_diagnostics`` counts warn/error
+    diagnostics for missing permissions, rate limiting or partial coverage.
+    ``empty_inventory`` is true when nothing at all was assessed.
+    """
+
+    unassessed_services: int = 0
+    coverage_diagnostics: int = 0
+    empty_inventory: bool = False
+
+
+@dataclass(frozen=True)
 class SignalSummary:
     """Enriched footprint signals the verdict factors in beyond capability tiers.
 
@@ -113,6 +131,7 @@ class SignalSummary:
     non_feature_map_service_kinds: tuple[str, ...] = ()
     advanced_roles: tuple[str, ...] = ()
     usage_ranked: bool = False
+    coverage: CoverageGap | None = None
 
 
 @dataclass(frozen=True)
@@ -130,6 +149,57 @@ def _inventory_items(footprint: Mapping[str, Any]) -> tuple[Mapping[str, Any], .
     if isinstance(inventory, (str, bytes)) or not hasattr(inventory, "__iter__"):
         return ()
     return tuple(item for item in inventory if isinstance(item, Mapping))
+
+
+def _unassessed_server_services(footprint: Mapping[str, Any]) -> int:
+    server = footprint.get("server")
+    counts = server.get("serviceCounts") if isinstance(server, Mapping) else None
+    if not isinstance(counts, Mapping):
+        return 0
+    listed = sum(
+        count
+        for count in counts.values()
+        if isinstance(count, int) and not isinstance(count, bool)
+    )
+    inventoried = sum(
+        1 for item in _inventory_items(footprint) if item.get("kind") == "server-service"
+    )
+    return max(listed - inventoried, 0)
+
+
+def _coverage_diagnostic_count(footprint: Mapping[str, Any]) -> int:
+    diagnostics = footprint.get("diagnostics")
+    if not isinstance(diagnostics, (list, tuple)):
+        return 0
+    return sum(
+        1
+        for diagnostic in diagnostics
+        if isinstance(diagnostic, Mapping)
+        and diagnostic.get("code") in _COVERAGE_DIAGNOSTIC_CODES
+        and diagnostic.get("severity") in _COVERAGE_DIAGNOSTIC_SEVERITIES
+    )
+
+
+def _coverage_gap(footprint: Mapping[str, Any]) -> CoverageGap | None:
+    gap = CoverageGap(
+        unassessed_services=_unassessed_server_services(footprint),
+        coverage_diagnostics=_coverage_diagnostic_count(footprint),
+        empty_inventory=not _inventory_items(footprint),
+    )
+    return gap if gap != CoverageGap() else None
+
+
+def _coverage_line(gap: CoverageGap) -> str:
+    if gap.empty_inventory:
+        return "Nothing was assessed: the footprint inventory is empty."
+    if gap.unassessed_services:
+        noun = "service" if gap.unassessed_services == 1 else "services"
+        return f"{gap.unassessed_services} {noun} not assessed; the scan could not read them."
+    noun = "diagnostic" if gap.coverage_diagnostics == 1 else "diagnostics"
+    return (
+        f"Scan coverage is incomplete: {gap.coverage_diagnostics} {noun} report missing "
+        "permissions, rate limiting or partial coverage."
+    )
 
 
 def _detected_entries(
@@ -438,6 +508,8 @@ def _rationale(
     conditional = [entry for entry in profile_entries if entry.tier == "conditional"]
 
     lines: list[str] = []
+    if signals.coverage is not None:
+        lines.append(_coverage_line(signals.coverage))
     if verdict == "go":
         lines.append(
             "All detected capabilities for this profile are first-class supported."
@@ -491,12 +563,15 @@ def evaluate(footprint: Mapping[str, Any]) -> FootprintVerdict:
         non_feature_map_service_kinds=_non_feature_map_service_kinds(footprint),
         advanced_roles=_advanced_roles(footprint),
         usage_ranked=any(step.source == "usage" for step in migration_order),
+        coverage=_coverage_gap(footprint),
     )
 
     profile_verdicts: list[ProfileVerdict] = []
     for profile in SHOP_PROFILES:
         profile_entries = _entries_for_profile(profile, detected)
         verdict = _verdict_for_entries(profile_entries)
+        if verdict == "go" and signals.coverage is not None:
+            verdict = "conditional"
         effort = _effort_band(profile_entries, verdict, signals)
         boundaries = _boundaries(profile_entries, extents)
         matched = tuple(entry.key for entry in profile_entries)

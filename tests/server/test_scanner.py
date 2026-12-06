@@ -9,7 +9,9 @@ import responses
 
 from honua_migrate.assessment.server.auth import AnonymousCredential, TokenCredential
 from honua_migrate.assessment.server.client import RetryPolicy, ServerClient
+from honua_migrate.assessment.footprint.v0_1 import to_footprint_v0_1
 from honua_migrate.assessment.server.scanner import ServerScanner
+from honua_migrate.assessment.verdict.engine import evaluate
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -687,6 +689,37 @@ def test_deep_walk_enumerates_utility_network_lock_in() -> None:
     assert lock_in.feature_class_count == 3
     assert lock_in.domain_network_count == 2
     assert lock_in.rule_count == 2
+
+
+@responses.activate
+def test_scanned_utility_network_makes_every_profile_no_go() -> None:
+    _register_info()
+    responses.add(
+        responses.GET,
+        "https://gis.example.com/arcgis/rest/services",
+        json={"folders": [], "services": [{"name": "ElectricUN", "type": "FeatureServer"}]},
+        status=200,
+    )
+    responses.add(
+        responses.GET,
+        "https://gis.example.com/arcgis/rest/services/ElectricUN/FeatureServer",
+        json={
+            "currentVersion": 11.2,
+            "capabilities": "Query",
+            "layers": [{"id": 0, "name": "ElectricDevice", "type": "Feature Layer"}],
+            "tables": [],
+            "controllerDatasetLayers": {"utilityNetworkLayerId": 4},
+        },
+        status=200,
+    )
+
+    result = ServerScanner(deep=True).scan(ServerClient("https://gis.example.com/arcgis"))
+    verdict = evaluate(to_footprint_v0_1(result, tool_version="0.0.0"))
+
+    assert {boundary.key for boundary in verdict.hard_lock_ins} == {"utility-network"}
+    for profile in verdict.profiles:
+        assert profile.verdict == "no-go", profile.profile
+        assert "utility-network" in {boundary.key for boundary in profile.boundaries}
 
 
 @responses.activate

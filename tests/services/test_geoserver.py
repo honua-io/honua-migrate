@@ -10,6 +10,7 @@ from click import unstyle
 from typer.testing import CliRunner
 
 from honua_migrate import plan_digest
+from honua_migrate.contracts import EXIT_PARTIAL
 from honua_migrate.services.geoserver import (
     HonuaMigrationClient,
     MigrationError,
@@ -1125,6 +1126,86 @@ def test_apply_fallback_snapshots_mark_unmeasured_categories_skipped_and_partial
     assert statuses["schemas"] == "skipped"
     assert statuses["extents"] == "skipped"
     assert statuses["metadata"] == "skipped"
+
+
+def test_apply_with_unpublished_layer_is_partial_not_succeeded(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    plan_path = tmp_path / "plan.json"
+    plan_payload = _plan_payload()
+    plan_payload["actions"][0]["result"] = {
+        "failedResources": 0,
+        "applyPlan": {
+            "steps": [
+                {"stepId": "resource:layer:demo:roads", "kind": "layer", "disposition": "ready"}
+            ]
+        },
+    }
+    unsigned = {k: v for k, v in plan_payload.items() if k != "plan_digest"}
+    plan_payload["plan_digest"] = plan_digest(unsigned)
+    plan_path.write_text(json.dumps(plan_payload), encoding="utf-8")
+    run_path = tmp_path / "geoserver-run.json"
+
+    class Client:
+        def status(self, job_id: str) -> dict[str, Any]:
+            return _completed_job(job_id)
+
+        def start(self, request: dict[str, Any]) -> dict[str, Any]:
+            return {"jobId": "apply-missing-table-1"}
+
+        def wait_for_terminal(
+            self,
+            job_id: str,
+            *,
+            wait_timeout: float,
+            poll_interval: float,
+        ) -> dict[str, Any]:
+            job = _completed_job(job_id)
+            job["progress"]["applyExecution"] = {
+                "stepResults": [
+                    {
+                        "stepId": "resource:layer:demo:roads",
+                        "kind": "layer",
+                        "outcome": "manual-review",
+                    }
+                ]
+            }
+            return job
+
+    monkeypatch.setattr(
+        "honua_migrate.services.geoserver._client",
+        lambda *args, **kwargs: Client(),
+    )
+
+    result = runner.invoke(
+        geoserver_app,
+        [
+            "apply",
+            "--honua-url",
+            "https://honua.test",
+            "--honua-api-key-ref",
+            "env:KEY",
+            "--plan",
+            str(plan_path),
+            "--geoserver-password-ref",
+            "env:GS_PASS",
+            "--acknowledge-apply",
+            "--run-out",
+            str(run_path),
+            "--source-snapshot",
+            str(tmp_path / "source-snapshot.json"),
+            "--target-snapshot",
+            str(tmp_path / "target-snapshot.json"),
+            "--poll-interval",
+            "0",
+        ],
+    )
+
+    assert isinstance(result.exception, MigrationError)
+    assert result.exception.exit_code == EXIT_PARTIAL
+    assert "without publishing every planned layer" in str(result.exception)
+    assert json.loads(run_path.read_text(encoding="utf-8"))["outcome"] == "partial"
 
 
 def test_apply_rejects_duplicate_bundle_output_paths(tmp_path: Path) -> None:

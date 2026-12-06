@@ -28,10 +28,11 @@ mirrored as a package resource at
 | `portal.contentTypeCounts` | New **optional** `EsriTypeCountMap` of [functional content category](#portal-content-type-classification) → count, alongside the existing raw `portal.itemCounts`. |
 | `PortalItem.contentCategory` | New **optional** per-item string drawn from the functional-category enum. |
 | `ServerService.layers` | New **optional** array of [`ServerLayerDetail`](#serverlayerdetail) capturing per-layer schema & behavior for FeatureServer/MapServer layers. Absent when no layer detail was resolved. |
+| `ServerService.capabilities` | New **optional** sorted array of the capability tokens the deep-probed service body advertises (for example `Query`, `Editing`, `Sync`, `Image`). Absent on shallow scans or when the service advertises none. |
 
 No fields were removed, renamed, or made stricter. A v0.1 artifact is a valid
 v0.2 artifact, and a v0.1 reader can ignore the unknown `dependencyEdges`,
-`contentTypeCounts`, `contentCategory`, and `layers` keys, so the bump is
+`contentTypeCounts`, `contentCategory`, `layers` and `capabilities` keys, so the bump is
 back-compatible in both directions.
 
 ## ServerLayerDetail

@@ -355,6 +355,8 @@ def _server_service_to_dict(service: ServiceRecord) -> dict[str, Any]:
     # ``serviceKind: "other"``. Empty capability lists are omitted to keep
     # artifacts for plain feature/map services unchanged.
     payload["serviceKind"] = service.kind
+    if service.capabilities:
+        payload["capabilities"] = sorted(set(service.capabilities))
     if service.ogc_capabilities:
         payload["ogcCapabilities"] = list(service.ogc_capabilities)
     # Additive v0.2 per-layer schema/behavior detail. Emitted only when the

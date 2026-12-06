@@ -835,7 +835,7 @@ describe("arcgis migration integration", () => {
     expect(migratedMain).toContain(
       'import { FeatureLayerCompat, FeatureTableCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
-    expect(migratedMain).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
+    expect(migratedMain).toContain('registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"));');
     expect(migratedMain.indexOf("registerHonuaWidgetKit(")).toBeLessThan(
       migratedMain.indexOf("new FeatureTableCompat("),
     );
@@ -880,7 +880,7 @@ describe("arcgis migration integration", () => {
     expect(migratedMain).toContain(
       'import { FeatureLayerCompat, FeatureTableCompat, MapCompat, MapViewCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
-    expect(migratedMain).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
+    expect(migratedMain).toContain('registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"));');
     expect(migratedMain.indexOf("registerHonuaWidgetKit(")).toBeLessThan(
       migratedMain.indexOf("new FeatureTableCompat("),
     );
@@ -951,7 +951,7 @@ describe("arcgis migration integration", () => {
     expect(migratedMain).toContain(
       'import { FeatureFormCompat, FeatureLayerCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
-    expect(migratedMain).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
+    expect(migratedMain).toContain('registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"));');
     expect(migratedMain.indexOf("registerHonuaWidgetKit(")).toBeLessThan(
       migratedMain.indexOf("new FeatureFormCompat("),
     );
@@ -1086,7 +1086,7 @@ describe("arcgis migration integration", () => {
     expect(migratedMain).toContain(
       'import { MapCompat, MapViewCompat, PrintCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
-    expect(migratedMain).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
+    expect(migratedMain).toContain('registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"));');
     expect(migratedMain.indexOf("registerHonuaWidgetKit(")).toBeLessThan(migratedMain.indexOf("new PrintCompat("));
     expect(migratedMain).toContain("const printer = new PrintCompat({");
     expect(migratedMain).not.toContain("@arcgis/core/widgets/Print");
@@ -1323,7 +1323,7 @@ describe("arcgis migration integration", () => {
     expect(migratedMain).toContain(
       'import { FeatureLayerCompat, LayerListCompat, MapCompat, MapViewCompat, PopupTemplateCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
-    expect(migratedMain).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
+    expect(migratedMain).toContain('registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"));');
     expect(migratedMain.indexOf("registerHonuaWidgetKit(")).toBeLessThan(migratedMain.indexOf("new LayerListCompat("));
     expect(migratedMain).toContain("const layerList = new LayerListCompat({");
     expect(migratedMain).toContain("listItemCreatedFunction: (event) => {");

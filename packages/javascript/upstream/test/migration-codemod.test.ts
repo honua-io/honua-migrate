@@ -857,7 +857,7 @@ describe("runClientMigrationCodemod", () => {
     expect(nextSource).toContain(
       'import { FeatureLayerCompat, FeatureTableCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
-    expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
+    expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"));');
     expect(nextSource.indexOf("registerHonuaWidgetKit(")).toBeLessThan(nextSource.indexOf("new FeatureTableCompat("));
     expect(nextSource).toContain(
       "new FeatureTableCompat({ layer, container: 'feature-table', where: '1=1', objectIdField: 'OBJECTID' })",
@@ -929,7 +929,7 @@ describe("runClientMigrationCodemod", () => {
     expect(nextSource).toContain(
       'import { FeatureLayerCompat, FeatureTableCompat, MapViewCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
-    expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
+    expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"));');
     expect(nextSource.indexOf("registerHonuaWidgetKit(")).toBeLessThan(nextSource.indexOf("new FeatureTableCompat("));
     expect(nextSource).toContain(
       "new MapViewCompat({ map, container: 'viewDiv', popup: { dockEnabled: true, dockOptions: { breakpoint: false } } })",
@@ -1019,7 +1019,7 @@ describe("runClientMigrationCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain('import { LayerListCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";');
-    expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
+    expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"));');
     expect(nextSource.indexOf("registerHonuaWidgetKit(")).toBeLessThan(nextSource.indexOf("new LayerListCompat("));
     expect(nextSource).toContain("const layerList = new LayerListCompat({");
     expect(nextSource).toContain("includeHidden: true");
@@ -1104,7 +1104,7 @@ describe("runClientMigrationCodemod", () => {
     expect(nextSource).toContain(
       'import { FeatureFormCompat, FeatureLayerCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
-    expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
+    expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"));');
     expect(nextSource.indexOf("registerHonuaWidgetKit(")).toBeLessThan(nextSource.indexOf("new FeatureFormCompat("));
     expect(nextSource).toContain(
       "new FeatureFormCompat({ layer, container: 'feature-form', feature: { attributes: { OBJECTID: 1 } }, fieldConfig: [{ name: 'status' }], groupDisplay: 'all', headingLevel: 3, visibleElements: { description: true } })",
@@ -1190,7 +1190,7 @@ describe("runClientMigrationCodemod", () => {
     expect(nextSource).toContain(
       'import { MapCompat, MapViewCompat, PrintCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
-    expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
+    expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"));');
     expect(nextSource.indexOf("registerHonuaWidgetKit(")).toBeLessThan(nextSource.indexOf("new PrintCompat("));
     expect(nextSource).toContain(
       "new PrintCompat({ view, container: 'print-div', printServiceUrl: printUrl, templateOptions: { format: 'pdf', layout: 'a4-landscape' } })",
