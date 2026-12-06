@@ -249,11 +249,24 @@ def matches(entry: CapabilityEntry, item: Mapping[str, Any]) -> bool:
         service_type = str(item.get("serviceType") or "")
         if service_type in entry.server_types:
             return True
+    if entry.key in _item_lock_in_types(item):
+        return True
     if entry.capability_tokens:
         for token in _item_capability_tokens(item):
             if token in entry.capability_tokens:
                 return True
     return False
+
+
+def _item_lock_in_types(item: Mapping[str, Any]) -> frozenset[str]:
+    lock_ins = item.get("lockIns")
+    if not isinstance(lock_ins, (list, tuple)):
+        return frozenset()
+    return frozenset(
+        lock_in["type"]
+        for lock_in in lock_ins
+        if isinstance(lock_in, Mapping) and isinstance(lock_in.get("type"), str)
+    )
 
 
 def _item_capability_tokens(item: Mapping[str, Any]) -> frozenset[str]:
