@@ -22,7 +22,7 @@ const TODO_MARKER = "TODO(honua-migrate)";
 export const COMPAT_DEPENDENCY_RANGE = "0.3.1";
 /** Package and module the emitted `registerHonuaWidgetKit` call loads the web-component kit from. */
 export const WIDGET_KIT_PACKAGE = "@honua/app-platform";
-export const WIDGET_KIT_MODULE = `${WIDGET_KIT_PACKAGE}/web-components`;
+export const WIDGET_KIT_MODULE = "@honua/app-platform/web-components";
 export const STALE_COMPAT_DEPENDENCY_RANGES = new Set([
   "^0.1.2-beta.0",
   "^0.1.9-beta.0",
@@ -1078,7 +1078,7 @@ function installWidgetKitRegistration(source: string, compatImportPath: string):
   if (source.includes("registerHonuaWidgetKit(") || !emitsHostedWidget(source)) {
     return source;
   }
-  const call = `registerHonuaWidgetKit(() => import(${JSON.stringify(WIDGET_KIT_MODULE)}));`;
+  const call = `registerHonuaWidgetKit(() => import("${WIDGET_KIT_MODULE}"));`;
   const doubleQuoted = JSON.stringify(compatImportPath);
   const singleQuoted = `'${compatImportPath.replaceAll("'", "\\'")}'`;
   const pattern = new RegExp(
