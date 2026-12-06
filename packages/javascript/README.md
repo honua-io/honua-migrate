@@ -11,7 +11,7 @@ npx honua-js-migrate scan ./src
 npx honua-js-migrate codemod ./src --write --report migration-report.json
 ```
 
-The JavaScript package supports Node.js 22.12 and newer, matching its SDK 0.2 dependencies.
+The JavaScript package supports Node.js 22.12 and newer, matching its SDK 0.3 dependencies.
 Node 20 users must retain the previously published migration release until upgrading Node.
 
 ## Reading the migration report
@@ -143,7 +143,7 @@ The codemod writes these replacements. Do not write them again:
 | `addressToLocations(url, params)` from `@arcgis/core/rest/locator` | `new LocatorCompat({ url }).addressToLocations(params)` and the same provider TODO |
 | `geometryEngine.geodesicBuffer(geometry, distance, unit)` | `geometryEngineCompat.buffer(geometry, distance, unit)` |
 | `import EsriMap = require("esri/Map")` | `new MapCompat(...)`; the import-equals line is removed when nothing else uses it |
-| `require(["esri/Map"], function (Map) { new Map(...) })` | `new MapCompat(...)` plus an `@honua/sdk-esri-compat` import. An unsupported entry stays in the array |
+| `require(["esri/Map"], function (Map) { new Map(...) })` | `new MapCompat(...)` plus an `@honua/sdk-client-compat` import. An unsupported entry stays in the array |
 | `bufferOperator.execute(geometry, distance, { unit })` | `geometryEngineCompat.buffer(geometry, distance, unit)`. `generalizeOperator`, `projectOperator`, `overlapsOperator`, and `distanceOperator` stay, with a manual todo |
 | `$arcgis.import` of `centroidOperator` | an object whose `execute(geometry)` calls `geometryEngineCompat.centroid` |
 | `solve(url, { stops, returnDirections })` from `@arcgis/core/rest/route` | `new RouteTaskCompat({ url }).solve({ stops, returnDirections })` |
@@ -157,11 +157,11 @@ and `Locate` moves to `LocateCompat`. Any other `init` call stays, and so does
 the value it watches. A `Graphic` that receives a symbol still imported from
 `@arcgis/core` stays `new Graphic`.
 
-A rewritten file declares `@honua/sdk-esri-compat` at exact `0.2.3`.
+A rewritten file declares `@honua/sdk-client-compat` at exact `0.3.1`.
 That tarball contains the members the codemod emits, including `LocatorCompat`.
 `^0.1.2-beta.0`, `^0.1.9-beta.0`, and the previously emitted `0.1.11-beta.0`, `0.1.15`, and its compatible `^0.1.15` range do not select it. A later codemod run, and
 the reviewed `migrate` plan, replace those stale ranges on
-`@honua/sdk-esri-compat` and leave any other pin alone. A custom compat import
+`@honua/sdk-client-compat` and leave any other pin alone. A custom compat import
 path is not given this version.
 
 Do not invent a mapping for a kept module. Smart-mapping `size` and
@@ -197,7 +197,7 @@ npx honua-js-migrate migrate ./my-app --apply <planDigest> --install \
 3. **Dependency and configuration changes.** Only `assisted-conversion` and
    `complete-honua-conversion` change files; `keep-esri-client` changes none.
    For the `honua-compat` target the plan:
-   - adds `@honua/sdk-esri-compat` and its peer `@honua/sdk`, at the ranges
+   - adds `@honua/sdk-client-compat` and its peer `@honua/sdk`, at the ranges
      this package is tested against;
    - adds `@bufbuild/protobuf`, `@connectrpc/connect` and
      `@connectrpc/connect-web` as a temporary workaround. The compat package

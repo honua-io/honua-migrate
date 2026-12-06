@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { runEsriCompatCodemod } from "../src/migration/codemod.js";
+import { runClientMigrationCodemod } from "../src/migration/codemod.js";
 import {
   buildJsMigrationReport,
   type JsConversionMode,
@@ -66,10 +66,10 @@ function readTree(root: string): Map<string, string> {
 
 function migrate(app: string, write: boolean): JsMigrationReport {
   const scanReport = scanArcGisUsage(app);
-  const codemodResult = runEsriCompatCodemod({
+  const codemodResult = runClientMigrationCodemod({
     rootDir: app,
     write,
-    compatImportPath: "@honua/sdk-esri-compat",
+    compatImportPath: "@honua/sdk-client-compat",
     target: "honua-compat",
   });
   return buildJsMigrationReport(app, codemodResult, scanReport);

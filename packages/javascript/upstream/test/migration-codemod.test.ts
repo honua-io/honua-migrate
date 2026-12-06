@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { runEsriCompatCodemod } from "../src/migration/codemod.js";
+import { runClientMigrationCodemod } from "../src/migration/codemod.js";
 
 const tempDirs: string[] = [];
 
@@ -20,7 +20,7 @@ afterEach(() => {
   }
 });
 
-describe("runEsriCompatCodemod", () => {
+describe("runClientMigrationCodemod", () => {
   it("rewrites safe FeatureLayer constructor and removes ArcGIS import", () => {
     const root = makeTempProject();
     const file = path.join(root, "app.ts");
@@ -35,10 +35,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -52,7 +52,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("new FeatureLayerCompat({ url: serviceUrl })");
     expect(nextSource).not.toContain("@arcgis/core/layers/FeatureLayer");
   });
@@ -71,10 +71,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.totalCodemodScopedCallSites).toBe(1);
@@ -114,10 +114,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.totalCodemodScopedCallSites).toBe(1);
@@ -151,10 +151,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -168,7 +168,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { GraphicCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { GraphicCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("new GraphicCompat({");
     expect(nextSource).not.toContain("@arcgis/core/Graphic");
   });
@@ -193,10 +193,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -210,7 +210,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { QueryCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { QueryCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("new QueryCompat({");
     expect(nextSource).not.toContain("@arcgis/core/rest/support/Query");
   });
@@ -232,10 +232,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -260,7 +260,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { PointCompat, SimpleLineSymbolCompat, SimpleMarkerSymbolCompat } from "@honua/sdk-esri-compat";',
+      'import { PointCompat, SimpleLineSymbolCompat, SimpleMarkerSymbolCompat } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).toContain("new PointCompat({ x: -157.81, y: 21.30, spatialReference: { wkid: 4326 } })");
     expect(nextSource).toContain("new SimpleLineSymbolCompat({ style: 'solid', color: 'white', width: 1 })");
@@ -291,10 +291,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -323,7 +323,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("SpatialReferenceCompat");
     expect(nextSource).toContain("ExtentCompat");
     expect(nextSource).toContain("PolylineCompat");
@@ -353,10 +353,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: false,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(0);
@@ -395,10 +395,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -422,7 +422,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("PictureMarkerSymbolCompat");
     expect(nextSource).toContain("TextSymbolCompat");
     expect(nextSource).toContain("LabelClassCompat");
@@ -444,10 +444,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: false,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(0);
@@ -500,10 +500,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -537,7 +537,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("ColorCompat");
     expect(nextSource).toContain("SimpleFillSymbolCompat");
     expect(nextSource).toContain("ClassBreaksRendererCompat");
@@ -570,10 +570,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: false,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(0);
@@ -619,10 +619,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -636,7 +636,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { FeatureSetCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { FeatureSetCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("new FeatureSetCompat({");
     expect(nextSource).not.toContain("@arcgis/core/rest/support/FeatureSet");
   });
@@ -664,10 +664,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -681,7 +681,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { MapImageLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { MapImageLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("new MapImageLayerCompat({");
     expect(nextSource).toContain("id: 'map-image'");
     expect(nextSource).toContain("title: 'Map Image'");
@@ -710,10 +710,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -727,7 +727,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { TileLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { TileLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("new TileLayerCompat({");
     expect(nextSource).toContain("id: 'tiles'");
     expect(nextSource).toContain("title: 'Tiles'");
@@ -756,14 +756,14 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     const classNext = fs.readFileSync(classFile, "utf8");
-    expect(classNext).toContain('import { RouteTaskCompat } from "@honua/sdk-esri-compat";');
+    expect(classNext).toContain('import { RouteTaskCompat } from "@honua/sdk-client-compat";');
     expect(classNext).toContain("new RouteTaskCompat({ url: routeUrl, apiKey: routeApiKey })");
     expect(classNext).not.toContain("@arcgis/core/rest/route/RouteTask");
     expect(result.filesChanged).toBe(2);
@@ -773,7 +773,7 @@ describe("runEsriCompatCodemod", () => {
       manual: 0,
     });
     const nextSource = fs.readFileSync(solveFile, "utf8");
-    expect(nextSource).toContain('import { RouteTaskCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { RouteTaskCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("new RouteTaskCompat({ url: routeUrl }).solve({ stops, returnDirections: true })");
     expect(nextSource).not.toContain("@arcgis/core/rest/route");
     expect(nextSource).not.toContain("@arcgis/core/rest/route/RouteTask");
@@ -794,10 +794,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -816,7 +816,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { BasemapCompat, MapCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { BasemapCompat, MapCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("const basemap = new BasemapCompat({ id: 'streets-vector' });");
     expect(nextSource).toContain("const map = new MapCompat({ basemap });");
     expect(nextSource).not.toContain("@arcgis/core/Basemap");
@@ -837,10 +837,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -855,7 +855,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { FeatureLayerCompat, FeatureTableCompat, registerHonuaWidgetKit } from "@honua/sdk-esri-compat";',
+      'import { FeatureLayerCompat, FeatureTableCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
     expect(nextSource.indexOf("registerHonuaWidgetKit(")).toBeLessThan(nextSource.indexOf("new FeatureTableCompat("));
@@ -899,10 +899,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -927,7 +927,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { FeatureLayerCompat, FeatureTableCompat, MapViewCompat, registerHonuaWidgetKit } from "@honua/sdk-esri-compat";',
+      'import { FeatureLayerCompat, FeatureTableCompat, MapViewCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
     expect(nextSource.indexOf("registerHonuaWidgetKit(")).toBeLessThan(nextSource.indexOf("new FeatureTableCompat("));
@@ -955,10 +955,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -972,7 +972,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { PopupTemplateCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { PopupTemplateCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain(
       "const template = new PopupTemplateCompat({ title: '{NAME}', content: 'Parcel details', outFields: ['OBJECTID', 'NAME'] });",
     );
@@ -1001,10 +1001,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1018,7 +1018,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { LayerListCompat, registerHonuaWidgetKit } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { LayerListCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
     expect(nextSource.indexOf("registerHonuaWidgetKit(")).toBeLessThan(nextSource.indexOf("new LayerListCompat("));
     expect(nextSource).toContain("const layerList = new LayerListCompat({");
@@ -1045,10 +1045,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1062,7 +1062,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { FeatureCompat, MapCompat, MapViewCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { FeatureCompat, MapCompat, MapViewCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain(
       "new FeatureCompat({ view, container: 'feature-div', title: 'Selected', graphic: { attributes: { OBJECTID: 1 } } })",
     );
@@ -1084,10 +1084,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1102,7 +1102,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { FeatureFormCompat, FeatureLayerCompat, registerHonuaWidgetKit } from "@honua/sdk-esri-compat";',
+      'import { FeatureFormCompat, FeatureLayerCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
     expect(nextSource.indexOf("registerHonuaWidgetKit(")).toBeLessThan(nextSource.indexOf("new FeatureFormCompat("));
@@ -1127,10 +1127,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1145,7 +1145,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { FeatureLayerCompat, FeatureTemplatesCompat } from "@honua/sdk-esri-compat";',
+      'import { FeatureLayerCompat, FeatureTemplatesCompat } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).toContain(
       "new FeatureTemplatesCompat({ layerInfos: [{ layer }], container: 'feature-templates', filterFunction: (item) => item.name !== 'Restricted', groupBy: 'layer' })",
@@ -1170,10 +1170,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1188,7 +1188,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { MapCompat, MapViewCompat, PrintCompat, registerHonuaWidgetKit } from "@honua/sdk-esri-compat";',
+      'import { MapCompat, MapViewCompat, PrintCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));');
     expect(nextSource.indexOf("registerHonuaWidgetKit(")).toBeLessThan(nextSource.indexOf("new PrintCompat("));
@@ -1215,10 +1215,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1232,7 +1232,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { MapCompat, MapViewCompat, SwipeCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { MapCompat, MapViewCompat, SwipeCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain(
       "new SwipeCompat({ view, container: 'swipe-div', position: 40, leadingLayers: [], trailingLayers: [] })",
     );
@@ -1259,10 +1259,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1292,7 +1292,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { AreaMeasurement2DCompat, DistanceMeasurement2DCompat, MapCompat, MapViewCompat } from "@honua/sdk-esri-compat";',
+      'import { AreaMeasurement2DCompat, DistanceMeasurement2DCompat, MapCompat, MapViewCompat } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).toContain(
       "const distance = new DistanceMeasurement2DCompat({ view, container: 'distance-2d', unit: 'kilometers' });",
@@ -1321,10 +1321,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1338,7 +1338,9 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { MapCompat, MapViewCompat, TableListCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain(
+      'import { MapCompat, MapViewCompat, TableListCompat } from "@honua/sdk-client-compat";',
+    );
     expect(nextSource).toContain(
       "new TableListCompat({ view, container: 'table-list', tables: [{ id: 'parcels' }], autoRefresh: false })",
     );
@@ -1362,10 +1364,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1380,7 +1382,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { BasemapLayerListCompat, MapCompat, MapViewCompat } from "@honua/sdk-esri-compat";',
+      'import { BasemapLayerListCompat, MapCompat, MapViewCompat } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).toContain(
       "new BasemapLayerListCompat({ view, container: 'basemap-layer-list', autoRefresh: false })",
@@ -1401,10 +1403,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1418,7 +1420,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { GraphicsLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { GraphicsLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain(
       "const graphics = new GraphicsLayerCompat({ id: 'graphics', visible: true, opacity: 0.9 });",
     );
@@ -1438,10 +1440,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1455,7 +1457,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { GroupLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { GroupLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain(
       "const group = new GroupLayerCompat({ id: 'group-1', layers: [{ id: 'child' }], visibilityMode: 'independent' });",
     );
@@ -1542,10 +1544,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -1670,7 +1672,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { AttributionCompat, BasemapGalleryCompat, BasemapToggleCompat, BookmarksCompat, CompassCompat, CoordinateConversionCompat, DirectionsCompat, EditorCompat, ExpandCompat, FullscreenCompat, HomeCompat, LayerListCompat, LegendCompat, LocateCompat, MeasurementCompat, PopupCompat, RouteLayerCompat, ScaleBarCompat, SearchCompat, SketchCompat, TimeSliderCompat, TrackCompat, ZoomCompat, registerHonuaWidgetKit } from "@honua/sdk-esri-compat";',
+      'import { AttributionCompat, BasemapGalleryCompat, BasemapToggleCompat, BookmarksCompat, CompassCompat, CoordinateConversionCompat, DirectionsCompat, EditorCompat, ExpandCompat, FullscreenCompat, HomeCompat, LayerListCompat, LegendCompat, LocateCompat, MeasurementCompat, PopupCompat, RouteLayerCompat, ScaleBarCompat, SearchCompat, SketchCompat, TimeSliderCompat, TrackCompat, ZoomCompat, registerHonuaWidgetKit } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).toContain(
       "const routeLayer = new RouteLayerCompat({ stops: [{ name: 'Start', location: [-157.0, 21.3] }, { name: 'End', location: [-157.01, 21.31] }] });",
@@ -1771,7 +1773,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "esri-leaflet",
       write: true,
@@ -1828,7 +1830,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "honua-maplibre",
       write: true,
@@ -1883,7 +1885,7 @@ describe("runEsriCompatCodemod", () => {
     expect(nextSource).toContain(
       "const view = new maplibregl.Map(createHonuaMapLibreMapOptions({ map, container: 'viewDiv', center: [-157.8, 21.3], zoom: 12 }));",
     );
-    expect(nextSource).not.toContain("@honua/sdk-esri-compat");
+    expect(nextSource).not.toContain("@honua/sdk-client-compat");
     expect(nextSource).not.toContain("@arcgis/core/");
   });
 
@@ -1900,7 +1902,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "honua-maplibre",
       write: true,
@@ -1921,7 +1923,7 @@ describe("runEsriCompatCodemod", () => {
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain("// TODO(honua-migrate)[search-widget]:");
     expect(nextSource).toContain("new Search({ view, includeDefaultSources: false })");
-    expect(nextSource).not.toContain("@honua/sdk-esri-compat");
+    expect(nextSource).not.toContain("@honua/sdk-client-compat");
   });
 
   it("rewrites safe WebMap JSON literal to webmapJsonToMapLibreStyle for honua-maplibre target", () => {
@@ -1937,7 +1939,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "honua-maplibre",
       write: true,
@@ -1956,7 +1958,7 @@ describe("runEsriCompatCodemod", () => {
     expect(nextSource).toContain('import { webmapJsonToMapLibreStyle } from "@honua/sdk-js/map";');
     expect(nextSource).toContain("const webmap = webmapJsonToMapLibreStyle({ operationalLayers:");
     expect(nextSource).not.toContain("@arcgis/core/WebMap");
-    expect(nextSource).not.toContain("@honua/sdk-esri-compat");
+    expect(nextSource).not.toContain("@honua/sdk-client-compat");
   });
 
   it("rewrites WebMap JSON literal with arcade expression and emits arcade-expression manual todo for honua-maplibre target", () => {
@@ -1972,7 +1974,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "honua-maplibre",
       write: true,
@@ -2015,7 +2017,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "honua-maplibre",
       write: true,
@@ -2088,7 +2090,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "esri-leaflet",
       write: true,
@@ -2192,7 +2194,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { AttributionCompat, BasemapGalleryCompat, BasemapToggleCompat, BookmarksCompat, CompassCompat, ExpandCompat, FullscreenCompat, HomeCompat, LayerListCompat, LegendCompat, LocateCompat, MapCompat, MapViewCompat, PopupCompat, ScaleBarCompat, SceneViewCompat, SearchCompat, ZoomCompat } from "@honua/sdk-esri-compat";',
+      'import { AttributionCompat, BasemapGalleryCompat, BasemapToggleCompat, BookmarksCompat, CompassCompat, ExpandCompat, FullscreenCompat, HomeCompat, LayerListCompat, LegendCompat, LocateCompat, MapCompat, MapViewCompat, PopupCompat, ScaleBarCompat, SceneViewCompat, SearchCompat, ZoomCompat } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).toContain("const map = new MapCompat({ basemap: 'streets' });");
     expect(nextSource).toContain(
@@ -2251,7 +2253,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "esri-leaflet",
       write: true,
@@ -2268,7 +2270,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("const layer = new FeatureLayerCompat({ url: serviceUrl });");
     expect(nextSource).toContain('const ids = await layer.queryObjectIds({ where: "1=1" });');
     expect(nextSource).not.toContain('import * as HonuaEsriLeaflet from "esri-leaflet";');
@@ -2290,7 +2292,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "esri-leaflet",
       write: true,
@@ -2307,7 +2309,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("const layer = new FeatureLayerCompat({ url: serviceUrl });");
     expect(nextSource).toContain('const features = await layer.queryFeatures({ where: "1=1" });');
     expect(nextSource).toContain("const all = await layer.queryFeaturesAll({ pageSize: 2000 });");
@@ -2331,7 +2333,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "esri-leaflet",
       write: true,
@@ -2348,7 +2350,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { MapImageLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { MapImageLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("const layer = new MapImageLayerCompat({ url: serviceUrl });");
     expect(nextSource).toContain(
       'const hit = await layer.identify({ geometry: { x: 1, y: 2 }, mapExtent: "0,0,10,10", imageDisplay: "800,600,96" });',
@@ -2377,7 +2379,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "esri-leaflet",
       write: true,
@@ -2394,7 +2396,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { MapImageLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { MapImageLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("const layer = new MapImageLayerCompat({ url: serviceUrl });");
     expect(nextSource).toContain('const features = await layer.queryFeatures({ layerId: 0, where: "1=1" });');
     expect(nextSource).toContain('const count = await layer.queryFeatureCount({ layerId: 0, where: "1=1" });');
@@ -2419,7 +2421,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "esri-leaflet",
       write: false,
@@ -2466,7 +2468,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "esri-leaflet",
       write: true,
@@ -2501,10 +2503,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -2514,7 +2516,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).not.toContain("@arcgis/core/layers/FeatureLayer");
-    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("const layer = new FeatureLayerCompat({ url: serviceUrl });");
   });
 
@@ -2531,10 +2533,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -2544,7 +2546,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).not.toContain("@arcgis/core/layers/FeatureLayer");
-    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("const layer = new FeatureLayerCompat({ url: serviceUrl });");
   });
 
@@ -2561,10 +2563,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -2578,7 +2580,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).not.toContain("@arcgis/core/Map");
-    expect(nextSource).toContain('import { MapCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { MapCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("const map = new MapCompat({ basemap: 'streets' });");
   });
 
@@ -2595,10 +2597,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -2612,7 +2614,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { MapCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { MapCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("const map = new MapCompat({ basemap: 'streets' });");
     expect(nextSource).not.toContain("require('@arcgis/core/Map').default");
     expect(nextSource).not.toContain("const Map = require('@arcgis/core/Map').default;");
@@ -2631,10 +2633,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -2648,7 +2650,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { MapCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { MapCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("const map = new MapCompat({ basemap: 'streets' });");
     expect(nextSource).not.toContain("require('@arcgis/core/Map')");
     expect(nextSource).not.toContain("const { default: MapCtor } = require('@arcgis/core/Map');");
@@ -2663,10 +2665,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -2675,7 +2677,7 @@ describe("runEsriCompatCodemod", () => {
     expect(result.metrics.manualCallSites).toBe(0);
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('const { MapCompat } = require("@honua/sdk-esri-compat");');
+    expect(nextSource).toContain('const { MapCompat } = require("@honua/sdk-client-compat");');
     expect(nextSource).toContain("new MapCompat({ basemap: 'streets' })");
   });
 
@@ -2692,10 +2694,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -2704,7 +2706,7 @@ describe("runEsriCompatCodemod", () => {
     expect(result.metrics.manualCallSites).toBe(0);
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('const { MapCompat } = require("@honua/sdk-esri-compat");');
+    expect(nextSource).toContain('const { MapCompat } = require("@honua/sdk-client-compat");');
     expect(nextSource).toContain("new MapCompat({ basemap: 'streets' })");
     expect(nextSource).toContain("module.exports = { map };");
   });
@@ -2722,16 +2724,16 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
     const nextSource = fs.readFileSync(file, "utf8");
     const directiveIndex = nextSource.indexOf('"use strict";');
-    const compatRequireIndex = nextSource.indexOf('require("@honua/sdk-esri-compat")');
+    const compatRequireIndex = nextSource.indexOf('require("@honua/sdk-client-compat")');
     expect(directiveIndex).toBe(0);
     expect(compatRequireIndex).toBeGreaterThan(directiveIndex);
   });
@@ -2742,7 +2744,7 @@ describe("runEsriCompatCodemod", () => {
     fs.writeFileSync(
       file,
       [
-        'const { MapCompat: Map } = require("@honua/sdk-esri-compat");',
+        'const { MapCompat: Map } = require("@honua/sdk-client-compat");',
         "const FeatureLayer = require('@arcgis/core/layers/FeatureLayer');",
         "const m = new Map({ basemap: 'streets' });",
         "const fl = new FeatureLayer({ url: 'https://example.test/rest/services/x/FeatureServer/0' });",
@@ -2751,15 +2753,15 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('const { MapCompat: Map, FeatureLayerCompat } = require("@honua/sdk-esri-compat");');
+    expect(nextSource).toContain('const { MapCompat: Map, FeatureLayerCompat } = require("@honua/sdk-client-compat");');
     expect(nextSource).toContain("new Map({ basemap: 'streets' })");
     expect(nextSource).toContain("new FeatureLayerCompat(");
   });
@@ -2773,10 +2775,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
       target: "esri-leaflet",
     });
 
@@ -2804,10 +2806,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -2837,7 +2839,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { MapCompat, MapViewCompat, SceneViewCompat, WebMapCompat } from "@honua/sdk-esri-compat";',
+      'import { MapCompat, MapViewCompat, SceneViewCompat, WebMapCompat } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).not.toContain("@arcgis/core/Map");
     expect(nextSource).not.toContain("@arcgis/core/views/MapView");
@@ -2878,7 +2880,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: false,
     });
@@ -2909,10 +2911,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -2927,7 +2929,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain("@arcgis/core/layers/FeatureLayer");
-    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("const a = new FeatureLayerCompat({ url: serviceUrl });");
     expect(nextSource).toContain("const b = new FeatureLayer({ url: serviceUrl, portalItem: { id: 'abc123' } });");
   });
@@ -2945,12 +2947,12 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    runEsriCompatCodemod({
+    runClientMigrationCodemod({
       rootDir: root,
       write: true,
       annotateTodos: true,
     });
-    runEsriCompatCodemod({
+    runClientMigrationCodemod({
       rootDir: root,
       write: true,
       annotateTodos: true,
@@ -2976,10 +2978,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -2994,7 +2996,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'await import("@honua/sdk-esri-compat").then((m) => ({ default: m.SceneViewCompat }))',
+      'await import("@honua/sdk-client-compat").then((m) => ({ default: m.SceneViewCompat }))',
     );
     expect(nextSource).not.toContain("@arcgis/core/views/SceneView");
   });
@@ -3008,10 +3010,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3025,7 +3027,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { esriConfig } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { esriConfig } from "@honua/sdk-client-compat";');
     expect(nextSource).not.toContain("@arcgis/core/config");
   });
 
@@ -3043,10 +3045,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3060,7 +3062,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('await import("@honua/sdk-esri-compat").then((m) => ({ default: m.esriConfig }))');
+    expect(nextSource).toContain('await import("@honua/sdk-client-compat").then((m) => ({ default: m.esriConfig }))');
     expect(nextSource).not.toContain("@arcgis/core/config");
   });
 
@@ -3076,10 +3078,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3093,7 +3095,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { esriRequest as request } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { esriRequest as request } from "@honua/sdk-client-compat";');
     expect(nextSource).not.toContain("@arcgis/core/request");
   });
 
@@ -3111,10 +3113,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3128,7 +3130,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('await import("@honua/sdk-esri-compat").then((m) => ({ default: m.esriRequest }))');
+    expect(nextSource).toContain('await import("@honua/sdk-client-compat").then((m) => ({ default: m.esriRequest }))');
     expect(nextSource).not.toContain("@arcgis/core/request");
   });
 
@@ -3149,10 +3151,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3166,7 +3168,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { OAuthInfoCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { OAuthInfoCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("new OAuthInfoCompat({");
     expect(nextSource).not.toContain("@arcgis/core/identity/OAuthInfo");
   });
@@ -3183,10 +3185,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3200,7 +3202,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { identityManager as IdentityManager } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { identityManager as IdentityManager } from "@honua/sdk-client-compat";');
     expect(nextSource).not.toContain("@arcgis/core/identity/IdentityManager");
   });
 
@@ -3218,10 +3220,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3236,7 +3238,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'await import("@honua/sdk-esri-compat").then((m) => ({ default: m.identityManager }))',
+      'await import("@honua/sdk-client-compat").then((m) => ({ default: m.identityManager }))',
     );
     expect(nextSource).not.toContain("@arcgis/core/identity/IdentityManager");
   });
@@ -3254,10 +3256,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3271,7 +3273,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { reactiveUtils } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { reactiveUtils } from "@honua/sdk-client-compat";');
     expect(nextSource).not.toContain("@arcgis/core/core/reactiveUtils");
   });
 
@@ -3289,10 +3291,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3306,7 +3308,9 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('await import("@honua/sdk-esri-compat").then((m) => ({ default: m.reactiveUtils }))');
+    expect(nextSource).toContain(
+      'await import("@honua/sdk-client-compat").then((m) => ({ default: m.reactiveUtils }))',
+    );
     expect(nextSource).not.toContain("@arcgis/core/core/reactiveUtils");
   });
 
@@ -3325,10 +3329,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3347,8 +3351,10 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('await import("@honua/sdk-esri-compat").then((m) => ({ default: m.MapCompat }))');
-    expect(nextSource).toContain('await import("@honua/sdk-esri-compat").then((m) => ({ default: m.MapViewCompat }))');
+    expect(nextSource).toContain('await import("@honua/sdk-client-compat").then((m) => ({ default: m.MapCompat }))');
+    expect(nextSource).toContain(
+      'await import("@honua/sdk-client-compat").then((m) => ({ default: m.MapViewCompat }))',
+    );
     expect(nextSource).not.toContain("@arcgis/core/Map.js");
     expect(nextSource).not.toContain("@arcgis/core/views/MapView");
   });
@@ -3367,7 +3373,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "esri-leaflet",
       write: true,
@@ -3403,7 +3409,7 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       target: "esri-leaflet",
       write: true,
@@ -3416,7 +3422,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'await import("@honua/sdk-esri-compat").then((m) => ({ default: m.SceneViewCompat }))',
+      'await import("@honua/sdk-client-compat").then((m) => ({ default: m.SceneViewCompat }))',
     );
     expect(nextSource).not.toContain("@arcgis/core/views/SceneView");
   });
@@ -3437,11 +3443,11 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
       annotateTodos: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3476,10 +3482,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesScanned).toBe(2);
@@ -3511,10 +3517,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3539,7 +3545,7 @@ describe("runEsriCompatCodemod", () => {
 
     const nextSource = fs.readFileSync(file, "utf8");
     expect(nextSource).toContain(
-      'import { FeatureLayerCompat, MapImageLayerCompat, MapViewCompat } from "@honua/sdk-esri-compat";',
+      'import { FeatureLayerCompat, MapImageLayerCompat, MapViewCompat } from "@honua/sdk-client-compat";',
     );
     expect(nextSource).toContain("new FeatureLayerCompat({ url: serviceUrl })");
     expect(nextSource).toContain("new MapImageLayerCompat({ url: mapServiceUrl })");
@@ -3561,10 +3567,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3573,7 +3579,7 @@ describe("runEsriCompatCodemod", () => {
     expect(result.metrics.manualCallSites).toBe(0);
 
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextSource).toContain("new FeatureLayerCompat({ url: serviceUrl })");
     expect(nextSource).not.toContain("@arcgis/core/layers");
   });
@@ -3597,10 +3603,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3614,7 +3620,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextAppSource = fs.readFileSync(appFile, "utf8");
-    expect(nextAppSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-esri-compat";');
+    expect(nextAppSource).toContain('import { FeatureLayerCompat } from "@honua/sdk-client-compat";');
     expect(nextAppSource).toContain("new FeatureLayerCompat({ url: serviceUrl })");
   });
 
@@ -3635,10 +3641,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(1);
@@ -3652,7 +3658,7 @@ describe("runEsriCompatCodemod", () => {
     });
 
     const nextAppSource = fs.readFileSync(appFile, "utf8");
-    expect(nextAppSource).toContain('import { MapViewCompat } from "@honua/sdk-esri-compat";');
+    expect(nextAppSource).toContain('import { MapViewCompat } from "@honua/sdk-client-compat";');
     expect(nextAppSource).toContain("new MapViewCompat({ map, container: 'viewDiv' })");
   });
 
@@ -3678,10 +3684,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.totalCodemodScopedCallSites).toBe(1);
@@ -3714,10 +3720,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.totalCodemodScopedCallSites).toBe(1);
@@ -3746,10 +3752,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.totalCodemodScopedCallSites).toBe(1);
@@ -3777,10 +3783,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.totalCodemodScopedCallSites).toBe(1);
@@ -3808,10 +3814,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.totalCodemodScopedCallSites).toBe(1);
@@ -3841,10 +3847,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     const fileResult = result.fileResults.find((entry) => entry.file === file);
@@ -3867,10 +3873,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.filesChanged).toBe(0);
@@ -3890,15 +3896,15 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.autoMigratedCallSites).toBe(1);
     const nextSource = fs.readFileSync(file, "utf8");
-    expect(nextSource).toContain('const { MapCompat } = require("@honua/sdk-esri-compat");');
+    expect(nextSource).toContain('const { MapCompat } = require("@honua/sdk-client-compat");');
     expect(nextSource).toContain("new MapCompat({ basemap: 'streets' })");
     expect(nextSource).not.toContain("const Map = require('@arcgis/core/Map');");
     expect(nextSource).not.toContain("require('@arcgis/core/Map')");
@@ -3917,10 +3923,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     // No constructor calls in this file ? manual call sites remain zero, and
@@ -3948,10 +3954,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     const fileResult = result.fileResults.find((entry) => entry.file === file);
@@ -3979,10 +3985,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     const fileResult = result.fileResults.find((entry) => entry.file === file);
@@ -4011,10 +4017,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     const nextSource = fs.readFileSync(file, "utf8");
@@ -4038,10 +4044,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     const todos = result.manualTodos.filter((todo) => todo.kind === "reactive-utils");
@@ -4069,10 +4075,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.autoMigratedCallSites).toBe(1);
@@ -4096,10 +4102,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.autoMigratedCallSites).toBe(0);
@@ -4125,10 +4131,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.autoMigratedCallSites).toBe(1);
@@ -4158,10 +4164,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.autoMigratedCallSites).toBe(0);
@@ -4192,10 +4198,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.autoMigratedCallSites).toBe(1);
@@ -4227,10 +4233,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.autoMigratedCallSites).toBe(1);
@@ -4257,10 +4263,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: false,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.autoMigratedCallSites).toBe(0);
@@ -4290,10 +4296,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: true,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.autoMigratedCallSites).toBe(1);
@@ -4321,10 +4327,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: false,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.autoMigratedCallSites).toBe(0);
@@ -4355,10 +4361,10 @@ describe("runEsriCompatCodemod", () => {
       "utf8",
     );
 
-    const result = runEsriCompatCodemod({
+    const result = runClientMigrationCodemod({
       rootDir: root,
       write: false,
-      compatImportPath: "@honua/sdk-esri-compat",
+      compatImportPath: "@honua/sdk-client-compat",
     });
 
     expect(result.metrics.autoMigratedCallSites).toBe(0);
@@ -4391,7 +4397,7 @@ describe("PR 172 review regressions", () => {
       ].join("\n"),
     );
 
-    runEsriCompatCodemod({ rootDir: root, write: true });
+    runClientMigrationCodemod({ rootDir: root, write: true });
 
     const output = fs.readFileSync(file, "utf8");
     expect(output).toContain("honuaView.constraints = { minScale: 10000 }");
@@ -4404,7 +4410,7 @@ describe("PR 172 review regressions", () => {
     const file = path.join(root, "index.html");
     const source = '<arcgis-map></arcgis-map><script type="module" src="main.js"></script>';
     fs.writeFileSync(file, source);
-    runEsriCompatCodemod({ rootDir: root, write: true });
+    runClientMigrationCodemod({ rootDir: root, write: true });
     expect(fs.readFileSync(file, "utf8")).toBe(source);
   });
 
@@ -4416,7 +4422,7 @@ describe("PR 172 review regressions", () => {
       : '<script type="module">console.log("ready");</script>';
     fs.writeFileSync(file, `<arcgis-map></arcgis-map>${script}`);
     if (external) fs.writeFileSync(path.join(root, "main.js"), 'const view = document.querySelector("arcgis-map");');
-    runEsriCompatCodemod({
+    runClientMigrationCodemod({
       rootDir: root,
       write: true,
       compatImportPath: "@private/compat",
@@ -4424,7 +4430,7 @@ describe("PR 172 review regressions", () => {
     const output = fs.readFileSync(external ? path.join(root, "main.js") : file, "utf8");
     expect(output).toContain('from "@private/compat"');
     expect(output).toContain("new MapViewCompat(");
-    expect(output).not.toContain("@honua/sdk-esri-compat");
+    expect(output).not.toContain("@honua/sdk-client-compat");
   });
 
   it("marks rewritten inline scripts as modules when the closing tag has whitespace", () => {
@@ -4440,10 +4446,10 @@ describe("PR 172 review regressions", () => {
       ].join("\n"),
     );
 
-    runEsriCompatCodemod({ rootDir: root, write: true });
+    runClientMigrationCodemod({ rootDir: root, write: true });
 
     expect(fs.readFileSync(file, "utf8")).toContain(
-      '<script type="module">import { FeatureLayerCompat } from "@honua/sdk-esri-compat";',
+      '<script type="module">import { FeatureLayerCompat } from "@honua/sdk-client-compat";',
     );
     expect(fs.readFileSync(file, "utf8")).toContain("</script>");
   });
@@ -4455,18 +4461,18 @@ describe("PR 172 review regressions", () => {
     fs.writeFileSync(
       path.join(root, "package.json"),
       JSON.stringify({
-        dependencies: { "@honua/sdk-esri-compat": "^0.1.2-beta.0" },
+        dependencies: { "@honua/sdk-client-compat": "^0.1.2-beta.0" },
       }),
     );
     fs.writeFileSync(
       path.join(src, "main.ts"),
       'import Locator from "esri/tasks/Locator";\nconst locator = new Locator({ url: geocodeURL });',
     );
-    runEsriCompatCodemod({ rootDir: src, write: true });
+    runClientMigrationCodemod({ rootDir: src, write: true });
     expect(fs.readFileSync(path.join(src, "main.ts"), "utf8")).toContain("new LocatorCompat(");
     expect(
-      JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies["@honua/sdk-esri-compat"],
-    ).toBe("0.2.3");
+      JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies["@honua/sdk-client-compat"],
+    ).toBe("0.3.1");
     expect(fs.existsSync(path.join(src, "package.json"))).toBe(false);
   });
 
@@ -4474,15 +4480,15 @@ describe("PR 172 review regressions", () => {
     const root = makeTempProject();
     fs.writeFileSync(
       path.join(root, "package.json"),
-      JSON.stringify({ dependencies: { "@honua/sdk-esri-compat": "workspace:*" } }),
+      JSON.stringify({ dependencies: { "@honua/sdk-client-compat": "workspace:*" } }),
     );
     fs.writeFileSync(
       path.join(root, "main.ts"),
       'import FeatureLayer from "@arcgis/core/layers/FeatureLayer";\nconst layer = new FeatureLayer({ url: "https://example.test/FeatureServer/0" });\n',
     );
-    runEsriCompatCodemod({ rootDir: root, write: true });
+    runClientMigrationCodemod({ rootDir: root, write: true });
     expect(
-      JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies["@honua/sdk-esri-compat"],
+      JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies["@honua/sdk-client-compat"],
     ).toBe("workspace:*");
   });
 
@@ -4491,26 +4497,26 @@ describe("PR 172 review regressions", () => {
     (staleRange) => {
       const root = makeTempProject();
       const source =
-        'import { FeatureLayerCompat } from "@honua/sdk-esri-compat";\nconst layer = new FeatureLayerCompat({ url: "https://example.test/FeatureServer/0" });\n';
+        'import { FeatureLayerCompat } from "@honua/sdk-client-compat";\nconst layer = new FeatureLayerCompat({ url: "https://example.test/FeatureServer/0" });\n';
       fs.writeFileSync(
         path.join(root, "package.json"),
-        JSON.stringify({ dependencies: { "@honua/sdk-esri-compat": staleRange } }),
+        JSON.stringify({ dependencies: { "@honua/sdk-client-compat": staleRange } }),
       );
       fs.writeFileSync(path.join(root, "main.ts"), source);
-      runEsriCompatCodemod({ rootDir: root, write: true });
+      runClientMigrationCodemod({ rootDir: root, write: true });
       expect(fs.readFileSync(path.join(root, "main.ts"), "utf8")).toBe(source);
       expect(
-        JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies["@honua/sdk-esri-compat"],
-      ).toBe("0.2.3");
+        JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies["@honua/sdk-client-compat"],
+      ).toBe("0.3.1");
     },
   );
 
   it.each([
     ["0.1.11-beta.0", "0.1.11-beta.0"],
     ["0.1.11-beta.0", "0.1.15"],
-    ["0.1.11-beta.0", "0.2.3"],
+    ["0.1.11-beta.0", "0.3.1"],
     ["^0.1.15", "0.1.15"],
-    ["^0.1.15", "0.2.3"],
+    ["^0.1.15", "0.3.1"],
   ])("keeps SDK %s aligned with compat %s", (sdk, compat) => {
     const root = makeTempProject();
     fs.writeFileSync(
@@ -4518,18 +4524,18 @@ describe("PR 172 review regressions", () => {
       JSON.stringify({
         dependencies: {
           "@honua/sdk": sdk,
-          "@honua/sdk-esri-compat": compat,
+          "@honua/sdk-client-compat": compat,
         },
       }),
     );
     fs.writeFileSync(
       path.join(root, "main.ts"),
-      'import { MapCompat } from "@honua/sdk-esri-compat";\nexport const map = new MapCompat({ basemap: "streets-vector" });\n',
+      'import { MapCompat } from "@honua/sdk-client-compat";\nexport const map = new MapCompat({ basemap: "streets-vector" });\n',
     );
-    runEsriCompatCodemod({ rootDir: root, write: true });
+    runClientMigrationCodemod({ rootDir: root, write: true });
     expect(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies).toEqual({
-      "@honua/sdk": "0.2.3",
-      "@honua/sdk-esri-compat": "0.2.3",
+      "@honua/sdk": "0.3.1",
+      "@honua/sdk-client-compat": "0.3.1",
     });
   });
 
@@ -4537,7 +4543,7 @@ describe("PR 172 review regressions", () => {
     const root = makeTempProject();
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ dependencies: { "@honua/sdk": "~0.1.15" } }));
     fs.writeFileSync(path.join(root, "main.ts"), "export const value = 1;\n");
-    const result = runEsriCompatCodemod({ rootDir: root, write: true });
+    const result = runClientMigrationCodemod({ rootDir: root, write: true });
     expect(result.errors).toBeUndefined();
     expect(result.filesChanged).toBe(0);
   });
@@ -4548,14 +4554,14 @@ describe("PR 172 review regressions", () => {
       const root = makeTempProject();
       const manifest = {
         dependencies: { "@honua/sdk": "0.1.15" },
-        [section]: { "@honua/sdk-esri-compat": "workspace:*" },
+        [section]: { "@honua/sdk-client-compat": "workspace:*" },
       };
       fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(manifest));
       fs.writeFileSync(
         path.join(root, "main.ts"),
         'import Map from "@arcgis/core/Map";\nexport const map = new Map({});\n',
       );
-      runEsriCompatCodemod({ rootDir: root, write: true });
+      runClientMigrationCodemod({ rootDir: root, write: true });
       expect(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"))).toEqual(manifest);
     },
   );
@@ -4566,9 +4572,9 @@ describe("PR 172 review regressions", () => {
     fs.writeFileSync(path.join(root, "package.json"), `${JSON.stringify(manifest)}\n`);
     fs.writeFileSync(
       path.join(root, "main.ts"),
-      'import { MapCompat } from "@honua/sdk-esri-compat";\nexport const map = new MapCompat({ basemap: "streets-vector" });\n',
+      'import { MapCompat } from "@honua/sdk-client-compat";\nexport const map = new MapCompat({ basemap: "streets-vector" });\n',
     );
-    runEsriCompatCodemod({ rootDir: root, write: true });
+    runClientMigrationCodemod({ rootDir: root, write: true });
     expect(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"))).toEqual(manifest);
   });
 
@@ -4580,7 +4586,7 @@ describe("PR 172 review regressions", () => {
       const source = 'import Map from "@arcgis/core/Map";\nexport const map = new Map({});\n';
       fs.writeFileSync(path.join(root, "package.json"), manifest);
       fs.writeFileSync(path.join(root, "main.ts"), source);
-      const result = runEsriCompatCodemod({ rootDir: root, write });
+      const result = runClientMigrationCodemod({ rootDir: root, write });
       expect(result.filesChanged).toBe(0);
       expect(result.errors).toEqual([
         expect.objectContaining({
@@ -4605,14 +4611,14 @@ describe("PR 172 review regressions", () => {
   ])("holds compat when a custom SDK remains in %s at %s", (section, sdk) => {
     const root = makeTempProject();
     const manifest = {
-      dependencies: { "@honua/sdk-esri-compat": "0.1.15" },
+      dependencies: { "@honua/sdk-client-compat": "0.1.15" },
       ...(section === "dependencies"
-        ? { dependencies: { "@honua/sdk-esri-compat": "0.1.15", "@honua/sdk": sdk } }
+        ? { dependencies: { "@honua/sdk-client-compat": "0.1.15", "@honua/sdk": sdk } }
         : { [section]: { "@honua/sdk": sdk } }),
     };
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(manifest));
-    fs.writeFileSync(path.join(root, "main.ts"), 'import { MapCompat } from "@honua/sdk-esri-compat";\n');
-    runEsriCompatCodemod({ rootDir: root, write: true });
+    fs.writeFileSync(path.join(root, "main.ts"), 'import { MapCompat } from "@honua/sdk-client-compat";\n');
+    runClientMigrationCodemod({ rootDir: root, write: true });
     expect(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"))).toEqual(manifest);
   });
 
@@ -4626,7 +4632,7 @@ describe("PR 172 review regressions", () => {
       path.join(root, "main.ts"),
       'import FeatureLayer from "@arcgis/core/layers/FeatureLayer";\nconst layer = new FeatureLayer({ url: "https://example.test/FeatureServer/0" });\n',
     );
-    runEsriCompatCodemod({ rootDir: root, write: true, compatImportPath: "@private/compat" });
+    runClientMigrationCodemod({ rootDir: root, write: true, compatImportPath: "@private/compat" });
     const dependencies = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies as Record<
       string,
       string
@@ -4640,7 +4646,7 @@ describe("PR 172 review regressions", () => {
     const file = path.join(root, "identity.js");
     const body = `const data = { ${binding} };\nresponse.${binding};\nconst explicit = { ${binding}: 42 };\nfunction shadow(${binding}) { return { ${binding} }; }\nvoid ${binding};\n`;
     fs.writeFileSync(file, `import ${binding} from "esri/identity/Credential";\n${body}`);
-    runEsriCompatCodemod({ rootDir: root, write: true });
+    runClientMigrationCodemod({ rootDir: root, write: true });
     const output = fs.readFileSync(file, "utf8");
     expect(output).toContain(`IdentityCredentialCompat as ${binding}`);
     expect(output).toContain(body);

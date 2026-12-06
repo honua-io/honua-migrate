@@ -29,7 +29,7 @@ describe("standalone package boundary", () => {
     expect(packageJson.homepage).toBe("https://github.com/honua-io/honua-migrate#readme");
     expect(packageJson.bugs).toEqual({ url: "https://github.com/honua-io/honua-migrate/issues" });
     expect(packageJson.engines).toEqual({ node: ">=22.12.0" });
-    for (const dependency of ["@honua/sdk", "@honua/sdk-esri-compat"]) {
+    for (const dependency of ["@honua/sdk", "@honua/sdk-client-compat"]) {
       const installed = JSON.parse(
         fs.readFileSync(path.join(packageRoot, "node_modules", dependency, "package.json"), "utf8"),
       );

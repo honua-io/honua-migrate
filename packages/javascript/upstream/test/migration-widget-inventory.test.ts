@@ -50,8 +50,8 @@ const LOST_DASH = /` \? `|\| \? \||readiness \? |import \? /;
 
 function compatPackageTypings(): Map<string, string> {
   const require = createRequire(import.meta.url);
-  const packageDir = path.dirname(require.resolve("@honua/sdk-esri-compat"));
-  const compatDir = path.join(packageDir, "esri-compat");
+  const packageDir = path.dirname(require.resolve("@honua/sdk-client-compat"));
+  const compatDir = path.join(packageDir, "client-compat");
   const typings = new Map<string, string>();
   for (const name of fs.readdirSync(compatDir)) {
     if (name.endsWith(".d.ts")) {
@@ -245,22 +245,24 @@ describe("widget disposition rows", () => {
     expect([...shimBacked].sort()).toEqual([...codemodWidgets].sort());
   });
 
-  it("grounds every shim-backed row in a <Widget>Compat class shipped by @honua/sdk-esri-compat", () => {
+  it("grounds every shim-backed row in a <Widget>Compat class shipped by @honua/sdk-client-compat", () => {
     const typings = compatPackageTypings();
     for (const entry of WIDGET_DISPOSITIONS) {
       if (entry.disposition !== "automated" && entry.disposition !== "compat-shim") {
         expect(entry.shimSource, `${entry.widget} has no shim, so it must not name a shim source`).toBeUndefined();
         continue;
       }
-      expect(entry.shimSource, `${entry.widget} must record its shim source`).toMatch(/^src\/esri-compat\/[\w-]+\.ts$/);
+      expect(entry.shimSource, `${entry.widget} must record its shim source`).toMatch(
+        /^src\/client-compat\/[\w-]+\.ts$/,
+      );
       const typingName = path.basename(entry.shimSource!).replace(/\.ts$/, ".d.ts");
       const typing = typings.get(typingName);
-      expect(typing, `${entry.shimSource} is not in the installed @honua/sdk-esri-compat`).toBeDefined();
+      expect(typing, `${entry.shimSource} is not in the installed @honua/sdk-client-compat`).toBeDefined();
       expect(typing).toContain(`export declare class ${entry.widget}Compat `);
     }
   });
 
-  it("names only compat classes and members that @honua/sdk-esri-compat declares", () => {
+  it("names only compat classes and members that @honua/sdk-client-compat declares", () => {
     const typings = [...compatPackageTypings().values()];
     for (const entry of WIDGET_DISPOSITIONS) {
       const prose = `${entry.target} ${entry.notes}`;
