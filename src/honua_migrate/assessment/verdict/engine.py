@@ -514,6 +514,10 @@ def _rationale(
         lines.append(
             "All detected capabilities for this profile are first-class supported."
         )
+    elif verdict == "conditional" and not conditional and signals.coverage is not None:
+        lines.append(
+            "Capped at conditional until the unread part of the source is assessed."
+        )
     elif verdict == "conditional":
         lines.append(
             "Migratable with caveats; one or more capabilities have partial fidelity."

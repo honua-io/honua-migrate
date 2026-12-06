@@ -1128,17 +1128,19 @@ def test_apply_fallback_snapshots_mark_unmeasured_categories_skipped_and_partial
     assert statuses["metadata"] == "skipped"
 
 
-def test_apply_with_unpublished_layer_is_partial_not_succeeded(
+def _apply_against_step_results(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-) -> None:
+    step_results: list[dict[str, Any]],
+) -> tuple[Any, Path]:
     plan_path = tmp_path / "plan.json"
     plan_payload = _plan_payload()
     plan_payload["actions"][0]["result"] = {
         "failedResources": 0,
         "applyPlan": {
             "steps": [
-                {"stepId": "resource:layer:demo:roads", "kind": "layer", "disposition": "ready"}
+                {"stepId": "resource:layer:demo:roads", "kind": "layer", "disposition": "ready"},
+                {"stepId": "resource:layer:demo:wells", "kind": "layer", "disposition": "manual-review"},
             ]
         },
     }
@@ -1152,7 +1154,7 @@ def test_apply_with_unpublished_layer_is_partial_not_succeeded(
             return _completed_job(job_id)
 
         def start(self, request: dict[str, Any]) -> dict[str, Any]:
-            return {"jobId": "apply-missing-table-1"}
+            return {"jobId": "apply-step-results-1"}
 
         def wait_for_terminal(
             self,
@@ -1162,15 +1164,7 @@ def test_apply_with_unpublished_layer_is_partial_not_succeeded(
             poll_interval: float,
         ) -> dict[str, Any]:
             job = _completed_job(job_id)
-            job["progress"]["applyExecution"] = {
-                "stepResults": [
-                    {
-                        "stepId": "resource:layer:demo:roads",
-                        "kind": "layer",
-                        "outcome": "manual-review",
-                    }
-                ]
-            }
+            job["progress"]["applyExecution"] = {"stepResults": step_results}
             return job
 
     monkeypatch.setattr(
@@ -1201,11 +1195,43 @@ def test_apply_with_unpublished_layer_is_partial_not_succeeded(
             "0",
         ],
     )
+    return result, run_path
+
+
+def test_apply_with_unpublished_ready_layer_is_partial_not_succeeded(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    result, run_path = _apply_against_step_results(
+        monkeypatch,
+        tmp_path,
+        [
+            {"stepId": "resource:layer:demo:roads", "kind": "layer", "outcome": "manual-review"},
+            {"stepId": "resource:layer:demo:wells", "kind": "layer", "outcome": "manual-review"},
+        ],
+    )
 
     assert isinstance(result.exception, MigrationError)
     assert result.exception.exit_code == EXIT_PARTIAL
-    assert "without publishing every planned layer" in str(result.exception)
+    assert "a ready layer was not published" in str(result.exception)
     assert json.loads(run_path.read_text(encoding="utf-8"))["outcome"] == "partial"
+
+
+def test_apply_with_every_ready_layer_published_succeeds_despite_reviewed_manual_layer(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    result, run_path = _apply_against_step_results(
+        monkeypatch,
+        tmp_path,
+        [
+            {"stepId": "resource:layer:demo:roads", "kind": "layer", "outcome": "applied"},
+            {"stepId": "resource:layer:demo:wells", "kind": "layer", "outcome": "manual-review"},
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(run_path.read_text(encoding="utf-8"))["outcome"] == "succeeded"
 
 
 def test_apply_rejects_duplicate_bundle_output_paths(tmp_path: Path) -> None:

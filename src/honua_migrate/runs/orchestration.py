@@ -488,6 +488,7 @@ def _execute_one(
     executor: MigrationExecutor,
     store: RunStore,
 ) -> None:
+    before_start = deepcopy(run)
     _replace_checkpoint(run, action, _checkpoint(action, "started"))
     run["outcome"] = "running"
     store.save(run)
@@ -499,7 +500,8 @@ def _execute_one(
         run.clear()
         run.update(completed_run)
     except ExecutorUnavailableError:
-        run["outcome"] = "partial"
+        run.clear()
+        run.update(before_start)
         store.save(run)
         raise
     except InterruptedError as exc:

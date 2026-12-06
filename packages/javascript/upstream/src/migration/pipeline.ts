@@ -311,7 +311,6 @@ function prepareJsMigration(options: JsMigrationPlanOptions): PreparedJsMigratio
   const scanReport = scanArcGisUsage(appRoot);
   const codemodResult = runClientMigrationCodemod({ rootDir: appRoot, write: false, compatImportPath, target });
   const report = buildJsMigrationReport(appRoot, codemodResult, scanReport);
-  const registersWidgetKit = codemodResult.emittedWidgetKitRegistration === true;
   const mode = report.conversion.recommendedMode;
   const converts = isConversionMode(mode);
 
@@ -326,6 +325,10 @@ function prepareJsMigration(options: JsMigrationPlanOptions): PreparedJsMigratio
       }
     }
   }
+  const migratedTree = new Map([...snapshot, ...outputs]);
+  const registersWidgetKit = [...migratedTree.values()].some((contents) =>
+    contents.toString("utf8").includes(WIDGET_KIT_MODULE),
+  );
   const sourceChanges = [...outputs]
     .filter(([file]) => file !== MANIFEST)
     .map(([file, contents]) => ({

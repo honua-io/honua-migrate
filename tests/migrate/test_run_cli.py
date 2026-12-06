@@ -104,6 +104,41 @@ def test_apply_run_without_adapter_names_it_and_writes_no_run(
     assert not run_path.exists()
 
 
+def test_apply_resume_without_adapter_leaves_the_run_file_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class StopsBeforeSecondAction:
+        def inspect(self, action: Mapping[str, Any]) -> ExecutionReceipt | None:
+            return None
+
+        def execute(self, action: Mapping[str, Any]) -> ExecutionReceipt:
+            if action["id"] == "second":
+                raise run_cli.ExecutorUnavailableError("adapter went away")
+            return ExecutionReceipt(job_id="job-1")
+
+    plan_path = tmp_path / "plan.json"
+    run_path = tmp_path / "run.json"
+    payload = MigrationPlan(
+        id="plan-1",
+        service="geoserver",
+        actions=(
+            {"id": "first", "write": True, "idempotent": False},
+            {"id": "second", "write": True, "idempotent": False},
+        ),
+    ).to_dict()
+    plan_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(MigrationError):
+        start_run(plan_path, run_path, StopsBeforeSecondAction(), acknowledged=True)
+    saved = run_path.read_bytes()
+    assert json.loads(saved)["outcome"] == "running"
+    monkeypatch.delitem(run_cli._EXECUTORS, "geoserver", raising=False)
+
+    code = main(["apply", "resume", str(plan_path), str(run_path), "--yes"])
+
+    assert code == EXIT_UNAVAILABLE
+    assert run_path.read_bytes() == saved
+
+
 def test_apply_resume_without_adapter_reports_the_missing_adapter(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

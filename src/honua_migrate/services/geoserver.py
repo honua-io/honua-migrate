@@ -783,19 +783,17 @@ def _derive_run_outcome(
     failed = progress.get("failedResources", 0) if isinstance(progress, Mapping) else 0
     if isinstance(failed, int) and failed > 0:
         return "partial"
-    executed_steps = _executed_steps(terminal_job)
-    if any(
-        step.get("kind") == "layer" and step.get("outcome") not in _APPLIED_OUTCOMES
-        for step in executed_steps
-    ):
-        return "partial"
-    ready_layers = sum(
-        1
+    ready_layer_ids = {
+        step.get("stepId")
         for step in _reviewed_plan_steps(plan_payload)
         if step.get("kind") == "layer" and step.get("disposition") == "ready"
-    )
-    applied_layers = _count_steps(executed_steps, kind="layer", outcomes=_APPLIED_OUTCOMES)
-    return "partial" if applied_layers < ready_layers else "succeeded"
+    }
+    applied_ids = {
+        step.get("stepId")
+        for step in _executed_steps(terminal_job)
+        if step.get("outcome") in _APPLIED_OUTCOMES
+    }
+    return "partial" if ready_layer_ids - applied_ids else "succeeded"
 
 
 def _build_run_payload(
@@ -1187,8 +1185,8 @@ def apply_command(
     )
     if bundle_summary["outcome"] == "partial":
         raise MigrationError(
-            "GeoServer apply finished without publishing every planned layer; "
-            "review the manual-review steps in the apply output.",
+            "GeoServer apply finished partially: a ready layer was not published or a "
+            "resource failed; review the step results in the apply output.",
             exit_code=EXIT_PARTIAL,
         )
     if bundle_summary["outcome"] in {"failed", "cancelled"}:

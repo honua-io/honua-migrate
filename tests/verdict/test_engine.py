@@ -53,6 +53,7 @@ def test_skipped_items_keep_the_sample_from_go() -> None:
     web = _profile(evaluate(_load(SAMPLE)), "web-map-and-services")
     assert web.verdict == "conditional"
     assert web.rationale[0].startswith("Scan coverage is incomplete: 1 diagnostic")
+    assert web.rationale[1] == "Capped at conditional until the unread part of the source is assessed."
 
 
 def test_unreadable_services_cap_every_profile_below_go() -> None:
