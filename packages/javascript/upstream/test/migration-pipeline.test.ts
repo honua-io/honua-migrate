@@ -111,8 +111,8 @@ function runCli(args: readonly string[]): ReturnType<typeof spawnSync> {
 
 // The five packages a honua-compat migration adds to an app that declares none of them.
 const COMPAT_ADDITIONS: Array<[string, string, string, string, boolean]> = [
-  ["add", "dependencies", "@honua/sdk", "0.3.1", false],
-  ["add", "dependencies", "@honua/sdk-client-compat", "0.3.1", false],
+  ["add", "dependencies", "@honua/sdk", "0.5.2", false],
+  ["add", "dependencies", "@honua/sdk-client-compat", "0.5.2", false],
   ["add", "dependencies", "@bufbuild/protobuf", "^2.15.0", true],
   ["add", "dependencies", "@connectrpc/connect", "^2.2.0", true],
   ["add", "dependencies", "@connectrpc/connect-web", "^2.2.0", true],
@@ -298,8 +298,8 @@ describe("JS migration pipeline", () => {
         "@bufbuild/protobuf": "^2.15.0",
         "@connectrpc/connect": "^2.2.0",
         "@connectrpc/connect-web": "^2.2.0",
-        "@honua/sdk": "0.3.1",
-        "@honua/sdk-client-compat": "0.3.1",
+        "@honua/sdk": "0.5.2",
+        "@honua/sdk-client-compat": "0.5.2",
         "maplibre-gl": "^6.4.1",
       },
       devDependencies: {
@@ -395,7 +395,7 @@ describe("JS migration pipeline", () => {
           private: true,
           dependencies: {
             "@arcgis/core": "^4.34.8",
-            "@honua/sdk": "0.3.1",
+            "@honua/sdk": "0.5.2",
             "@honua/sdk-client-compat": "^0.1.2-beta.0",
           },
         },
@@ -409,7 +409,7 @@ describe("JS migration pipeline", () => {
 
     expect(plan.mode).toBe("complete-honua-conversion");
     expect(summarizeChanges(plan.dependencyChanges)).toEqual([
-      ["update", "dependencies", "@honua/sdk-client-compat", "0.3.1", false],
+      ["update", "dependencies", "@honua/sdk-client-compat", "0.5.2", false],
       ["add", "dependencies", "@bufbuild/protobuf", "^2.15.0", true],
       ["add", "dependencies", "@connectrpc/connect", "^2.2.0", true],
       ["add", "dependencies", "@connectrpc/connect-web", "^2.2.0", true],
@@ -419,7 +419,7 @@ describe("JS migration pipeline", () => {
     expect(plan.dependencyChanges[0].reason).toBe(
       "The declared range does not select the compat tarball that contains the members the codemod emits.",
     );
-    expect(plan.patch).toContain('"@honua/sdk-client-compat": "0.3.1"');
+    expect(plan.patch).toContain('"@honua/sdk-client-compat": "0.5.2"');
 
     const report = applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
 
@@ -431,8 +431,8 @@ describe("JS migration pipeline", () => {
       "@bufbuild/protobuf": "^2.15.0",
       "@connectrpc/connect": "^2.2.0",
       "@connectrpc/connect-web": "^2.2.0",
-      "@honua/sdk": "0.3.1",
-      "@honua/sdk-client-compat": "0.3.1",
+      "@honua/sdk": "0.5.2",
+      "@honua/sdk-client-compat": "0.5.2",
       "maplibre-gl": "^6.4.1",
     });
   });
@@ -459,13 +459,13 @@ describe("JS migration pipeline", () => {
         .filter((change) => change.action === "update")
         .map((change) => [change.name, change.version]),
     ).toEqual([
-      ["@honua/sdk", "0.3.1"],
-      ["@honua/sdk-client-compat", "0.3.1"],
+      ["@honua/sdk", "0.5.2"],
+      ["@honua/sdk-client-compat", "0.5.2"],
     ]);
     applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
     const dependencies = JSON.parse(readTree(app)["package.json"]).dependencies;
-    expect(dependencies["@honua/sdk"]).toBe("0.3.1");
-    expect(dependencies["@honua/sdk-client-compat"]).toBe("0.3.1");
+    expect(dependencies["@honua/sdk"]).toBe("0.5.2");
+    expect(dependencies["@honua/sdk-client-compat"]).toBe("0.5.2");
   });
 
   it.each([
@@ -496,7 +496,7 @@ describe("JS migration pipeline", () => {
     ["0.1.15", "0.1.15"],
     ["^0.1.15", "0.1.15"],
     ["^0.1.15", "^0.1.15"],
-    ["^0.1.15", "0.3.1"],
+    ["^0.1.15", "0.5.2"],
   ])("reviews dependency-only upgrades for a converted app with SDK %s and compat %s", (sdk, compat) => {
     const app = writeApp({
       "package.json": JSON.stringify({ dependencies: { "@honua/sdk": sdk, "@honua/sdk-client-compat": compat } }),
@@ -508,15 +508,15 @@ describe("JS migration pipeline", () => {
     expect(plan.mode).toBeNull();
     expect(plan.sourceChanges).toEqual([]);
     expect(plan.manifest?.changed).toBe(true);
-    expect(plan.patch).toContain('"@honua/sdk": "0.3.1"');
+    expect(plan.patch).toContain('"@honua/sdk": "0.5.2"');
     expect(plan.patch).not.toContain("src/main.ts");
 
     const report = applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
     const after = readTree(app);
     expect(after["src/main.ts"]).toBe(before["src/main.ts"]);
     expect(JSON.parse(after["package.json"]).dependencies).toMatchObject({
-      "@honua/sdk": "0.3.1",
-      "@honua/sdk-client-compat": "0.3.1",
+      "@honua/sdk": "0.5.2",
+      "@honua/sdk-client-compat": "0.5.2",
     });
     expect(report.stages.find((stage) => stage.stage === "dependencies")?.status).toBe("passed");
     expect(report.stages.find((stage) => stage.stage === "codemod")?.status).toBe("not-run");
@@ -638,7 +638,7 @@ describe("JS migration pipeline", () => {
         true,
       );
       const report = applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
-      expect(report.residualWork.some((item) => item.source === "hold" && item.action.includes("0.3.1"))).toBe(true);
+      expect(report.residualWork.some((item) => item.source === "hold" && item.action.includes("0.5.2"))).toBe(true);
       expect(report.verdict).toBe("unvalidated");
       expect(readTree(app)).toEqual(before);
     },
@@ -695,7 +695,7 @@ describe("JS migration pipeline", () => {
     const after = JSON.parse(readTree(app)["package.json"]);
     expect(after.dependencies["@honua/sdk-client-compat"]).toBe("0.1.15");
     expect(after[section]["@honua/sdk"]).toBe(sdk);
-    expect(report.residualWork.some((item) => item.source === "hold" && item.action.includes("0.3.1"))).toBe(true);
+    expect(report.residualWork.some((item) => item.source === "hold" && item.action.includes("0.5.2"))).toBe(true);
     expect(report.verdict).toBe("unvalidated");
   });
 
