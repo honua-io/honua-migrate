@@ -26,7 +26,12 @@ function writtenPage(name: string): string {
   return fs.readFileSync(path.join(dir, "index.html"), "utf8");
 }
 
-/** Resolve `@honua/sdk-js/web-components` from the built package, not a stub. */
+/**
+ * Link the installed packages, plus a declaration-only `@honua/app-platform`
+ * resolved through its `exports` map. CI checks out honua-migrate alone, and
+ * the published app-platform pulls @mapbox/jsonlint-lines-primitives, which has
+ * no license metadata, so the kit's one entry point is declared locally.
+ */
 function linkTypecheckNodeModules(dir: string): void {
   const source = path.resolve(import.meta.dirname, "../../node_modules");
   const target = path.join(dir, "node_modules");
@@ -42,32 +47,20 @@ function linkTypecheckNodeModules(dir: string): void {
   for (const name of fs.readdirSync(path.join(source, "@honua"))) {
     fs.symlinkSync(path.join(source, "@honua", name), path.join(honua, name));
   }
-  const sibling = path.resolve(import.meta.dirname, "../../../../../honua-sdk-js");
-  const siblingTypes = path.join(sibling, "dist/src/_deprecated/web-components.d.ts");
-  if (fs.existsSync(path.join(sibling, "package.json")) && fs.existsSync(siblingTypes)) {
-    const linked = path.join(honua, "sdk-js");
-    if (fs.existsSync(linked)) {
-      fs.rmSync(linked, { recursive: true, force: true });
-    }
-    fs.symlinkSync(sibling, linked);
-    return;
-  }
-  // CI checks out honua-migrate alone. The published SDK pulls
-  // @mapbox/jsonlint-lines-primitives, which has no license metadata, so the
-  // typecheck maps the one dynamic import onto a local declaration instead.
+  const appPlatform = path.join(honua, "app-platform");
+  fs.mkdirSync(path.join(appPlatform, "web-components"), { recursive: true });
   fs.writeFileSync(
-    path.join(dir, "honua-sdk-js-web-components.d.ts"),
+    path.join(appPlatform, "package.json"),
+    `${JSON.stringify({
+      name: "@honua/app-platform",
+      type: "module",
+      exports: { "./web-components": { types: "./web-components/index.d.ts" } },
+    })}\n`,
+  );
+  fs.writeFileSync(
+    path.join(appPlatform, "web-components", "index.d.ts"),
     "export declare function defineHonuaWebComponents(registry?: CustomElementRegistry): void;\n",
   );
-  const tsconfigPath = path.join(dir, "tsconfig.json");
-  const tsconfig = JSON.parse(fs.readFileSync(tsconfigPath, "utf8")) as {
-    compilerOptions: { baseUrl?: string; paths?: Record<string, string[]> };
-  };
-  tsconfig.compilerOptions.baseUrl = ".";
-  tsconfig.compilerOptions.paths = {
-    "@honua/sdk-js/web-components": ["./honua-sdk-js-web-components.d.ts"],
-  };
-  fs.writeFileSync(tsconfigPath, `${JSON.stringify(tsconfig, null, 2)}\n`);
 }
 
 function migrate(name: string) {
@@ -551,7 +544,7 @@ describe("current ArcGIS sample corpus", () => {
     expect(script).toContain("honuaMap.add(featureLayer)");
     expect(script).toContain("xmin: __honuaGoToTarget.xmin");
     expect(script).not.toContain("honuaView.goTo(featureLayer.fullExtent");
-    expect(script).toContain('registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"))');
+    expect(script).toContain('registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"))');
     fs.writeFileSync(path.join(dir, "main.ts"), `${script?.trim()}\n`);
     fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}\n');
     fs.writeFileSync(

@@ -31,13 +31,71 @@ def test_all_profiles_present_and_ordered() -> None:
     assert tuple(p.profile for p in result.profiles) == SHOP_PROFILES
 
 
+def _fully_read(footprint: dict) -> dict:
+    footprint["diagnostics"] = [
+        diagnostic
+        for diagnostic in footprint.get("diagnostics", [])
+        if diagnostic["code"] != "missing-permission"
+    ]
+    return footprint
+
+
 def test_web_map_and_services_is_go() -> None:
     # Sample has Web Map + Feature Service -> first-class supported.
-    result = evaluate(_load(SAMPLE))
+    result = evaluate(_fully_read(_load(SAMPLE)))
     web = _profile(result, "web-map-and-services")
     assert web.verdict == "go"
     assert web.boundaries == ()
     assert web.effort == "Low"
+
+
+def test_skipped_items_keep_the_sample_from_go() -> None:
+    web = _profile(evaluate(_load(SAMPLE)), "web-map-and-services")
+    assert web.verdict == "conditional"
+    assert web.rationale[0].startswith("Scan coverage is incomplete: 1 diagnostic")
+    assert web.rationale[1] == "Capped at conditional until the unread part of the source is assessed."
+
+
+def test_unreadable_services_cap_every_profile_below_go() -> None:
+    inventory = [
+        {
+            "kind": "server-service",
+            "serviceUrl": f"https://gis.example.test/arcgis/rest/services/S{index}/MapServer",
+            "serviceType": "MapServer",
+            "folder": "",
+            "layerCount": 1,
+        }
+        for index in range(20)
+    ]
+    diagnostics = [
+        {
+            "code": "missing-permission",
+            "severity": "warn",
+            "message": "Service body requires a credential.",
+            "scope": f"services//Locked{index}/MapServer",
+        }
+        for index in range(20)
+    ]
+    footprint = {
+        "schemaVersion": "v0.2",
+        "server": {"folders": [], "serviceCounts": {"MapServer": 40}},
+        "inventory": inventory,
+        "diagnostics": diagnostics,
+    }
+
+    result = evaluate(footprint)
+
+    for profile in result.profiles:
+        assert profile.verdict != "go", profile.profile
+        assert "20 services not assessed" in profile.rationale[0]
+
+
+def test_info_diagnostics_do_not_cap_the_verdict() -> None:
+    footprint = _fully_read(_load(SAMPLE))
+    footprint["diagnostics"].append(
+        {"code": "partial-coverage", "severity": "info", "message": "Unknown type.", "scope": "x"}
+    )
+    assert _profile(evaluate(footprint), "web-map-and-services").verdict == "go"
 
 
 def test_survey123_makes_editing_heavy_conditional() -> None:
@@ -78,10 +136,11 @@ def test_registry_declares_three_hard_lock_ins() -> None:
     assert HARD_LOCK_IN_KEYS == {"utility-network", "parcel-fabric", "lrs"}
 
 
-def test_empty_footprint_is_go_with_no_boundaries() -> None:
+def test_empty_footprint_is_conditional_with_no_boundaries() -> None:
     result = evaluate({"schemaVersion": "v0.1", "inventory": []})
     for profile in result.profiles:
-        assert profile.verdict == "go"
+        assert profile.verdict == "conditional"
+        assert profile.rationale[0] == "Nothing was assessed: the footprint inventory is empty."
         assert profile.boundaries == ()
     assert result.hard_lock_ins == ()
 

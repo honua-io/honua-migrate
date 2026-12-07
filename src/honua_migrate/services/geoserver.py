@@ -16,7 +16,13 @@ import requests
 import typer
 
 from honua_migrate.contract_validation import validate_contract
-from honua_migrate.contracts import MigrationError, MigrationPlan, MigrationRun, SafetyMode
+from honua_migrate.contracts import (
+    EXIT_PARTIAL,
+    MigrationError,
+    MigrationPlan,
+    MigrationRun,
+    SafetyMode,
+)
 from honua_migrate.runs.orchestration import RunStore
 from honua_migrate.assessment.diagnostics import redact
 from honua_migrate.assessment.output_io import (
@@ -41,6 +47,7 @@ _PLAN_CLASSIFICATIONS = (
     "manual-review",
     "unsupported",
 )
+_APPLIED_OUTCOMES = frozenset({"applied", "already-applied"})
 _UNSUPPORTED_BEHAVIORS = {
     "skip": 0,
     "log-warning": 1,
@@ -689,52 +696,15 @@ def _build_reconciliation_snapshots(
     # Fallback when the server does not emit reconciliationBundle: source counts come
     # from the reviewed plan (not the apply job's re-plan), and unmeasured categories
     # are omitted so reconcile compare reports them as skipped / partial.
-    actions = plan_payload.get("actions")
-    first_action = actions[0] if isinstance(actions, list) and actions else None
-    plan_result = first_action.get("result") if isinstance(first_action, Mapping) else None
-    reviewed_apply_plan = (
-        plan_result.get("applyPlan") if isinstance(plan_result, Mapping) else None
-    )
-    planned_steps = (
-        reviewed_apply_plan.get("steps", [])
-        if isinstance(reviewed_apply_plan, Mapping)
-        and isinstance(reviewed_apply_plan.get("steps"), list)
-        else []
-    )
-    apply_execution = progress.get("applyExecution") if isinstance(progress, Mapping) else None
-    executed_steps = (
-        apply_execution.get("stepResults", [])
-        if isinstance(apply_execution, Mapping)
-        and isinstance(apply_execution.get("stepResults"), list)
-        else []
-    )
+    planned_steps = _reviewed_plan_steps(plan_payload)
+    executed_steps = _executed_steps(terminal_job)
     source_counts = {
-        "layers": sum(
-            1
-            for step in planned_steps
-            if isinstance(step, Mapping) and step.get("kind") == "layer"
-        ),
-        "styles": sum(
-            1
-            for step in planned_steps
-            if isinstance(step, Mapping) and step.get("kind") == "style"
-        ),
+        "layers": _count_steps(planned_steps, kind="layer"),
+        "styles": _count_steps(planned_steps, kind="style"),
     }
     target_counts = {
-        "layers": sum(
-            1
-            for step in executed_steps
-            if isinstance(step, Mapping)
-            and step.get("kind") == "layer"
-            and step.get("outcome") in {"applied", "already-applied"}
-        ),
-        "styles": sum(
-            1
-            for step in executed_steps
-            if isinstance(step, Mapping)
-            and step.get("kind") == "style"
-            and step.get("outcome") in {"applied", "already-applied"}
-        ),
+        "layers": _count_steps(executed_steps, kind="layer", outcomes=_APPLIED_OUTCOMES),
+        "styles": _count_steps(executed_steps, kind="style", outcomes=_APPLIED_OUTCOMES),
     }
     binding = {
         "run_id": run_id,
@@ -761,21 +731,69 @@ def _ensure_distinct_output_paths(paths: list[Path | None]) -> None:
         seen.add(resolved)
 
 
-def _derive_run_outcome(terminal_job: Mapping[str, Any]) -> str:
+def _reviewed_plan_steps(plan_payload: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    actions = plan_payload.get("actions")
+    first_action = actions[0] if isinstance(actions, list) and actions else None
+    plan_result = first_action.get("result") if isinstance(first_action, Mapping) else None
+    reviewed_apply_plan = (
+        plan_result.get("applyPlan") if isinstance(plan_result, Mapping) else None
+    )
+    steps = (
+        reviewed_apply_plan.get("steps")
+        if isinstance(reviewed_apply_plan, Mapping)
+        else None
+    )
+    return [step for step in steps if isinstance(step, Mapping)] if isinstance(steps, list) else []
+
+
+def _executed_steps(terminal_job: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    progress = terminal_job.get("progress")
+    apply_execution = progress.get("applyExecution") if isinstance(progress, Mapping) else None
+    steps = (
+        apply_execution.get("stepResults")
+        if isinstance(apply_execution, Mapping)
+        else None
+    )
+    return [step for step in steps if isinstance(step, Mapping)] if isinstance(steps, list) else []
+
+
+def _count_steps(
+    steps: list[Mapping[str, Any]],
+    *,
+    kind: str,
+    outcomes: frozenset[str] | None = None,
+) -> int:
+    return sum(
+        1
+        for step in steps
+        if step.get("kind") == kind
+        and (outcomes is None or step.get("outcome") in outcomes)
+    )
+
+
+def _derive_run_outcome(
+    terminal_job: Mapping[str, Any], plan_payload: Mapping[str, Any]
+) -> str:
     status = str(terminal_job.get("status", "")).lower()
-    if status == "completed":
-        progress = terminal_job.get("progress")
-        failed = (
-            progress.get("failedResources", 0)
-            if isinstance(progress, Mapping)
-            else 0
-        )
-        if isinstance(failed, int) and failed > 0:
-            return "partial"
-        return "succeeded"
     if status == "cancelled":
         return "cancelled"
-    return "failed"
+    if status != "completed":
+        return "failed"
+    progress = terminal_job.get("progress")
+    failed = progress.get("failedResources", 0) if isinstance(progress, Mapping) else 0
+    if isinstance(failed, int) and failed > 0:
+        return "partial"
+    ready_layer_ids = {
+        step.get("stepId")
+        for step in _reviewed_plan_steps(plan_payload)
+        if step.get("kind") == "layer" and step.get("disposition") == "ready"
+    }
+    applied_ids = {
+        step.get("stepId")
+        for step in _executed_steps(terminal_job)
+        if step.get("outcome") in _APPLIED_OUTCOMES
+    }
+    return "partial" if ready_layer_ids - applied_ids else "succeeded"
 
 
 def _build_run_payload(
@@ -814,7 +832,7 @@ def _write_reconciliation_bundle(
     target_snapshot_path: Path,
     force: bool,
 ) -> dict[str, Any]:
-    outcome = _derive_run_outcome(terminal_job)
+    outcome = _derive_run_outcome(terminal_job, plan_payload)
     run_payload = _build_run_payload(
         plan_payload=plan_payload,
         run_id=run_id,
@@ -1165,6 +1183,12 @@ def apply_command(
         output,
         force,
     )
+    if bundle_summary["outcome"] == "partial":
+        raise MigrationError(
+            "GeoServer apply finished partially: a ready layer was not published or a "
+            "resource failed; review the step results in the apply output.",
+            exit_code=EXIT_PARTIAL,
+        )
     if bundle_summary["outcome"] in {"failed", "cancelled"}:
         raise MigrationError(
             f"GeoServer apply job ended with {bundle_summary['outcome']} status."

@@ -188,9 +188,7 @@ def test_apply_injects_runtime_credential_and_round_trips_optional_fields(tmp_pa
     assert "credentials" not in output_artifact["response"]
 
 
-@responses.activate
-def test_relationships_file_plans_the_related_table_and_apply_omits_evidence(tmp_path):
-    catalog = tmp_path / "relationships.json"
+def _write_relationships_catalog(catalog: Path) -> None:
     catalog.write_text(
         json.dumps(
             {
@@ -216,6 +214,12 @@ def test_relationships_file_plans_the_related_table_and_apply_omits_evidence(tmp
         ),
         encoding="utf-8",
     )
+
+
+@responses.activate
+def test_relationships_file_plans_the_related_table_and_apply_omits_evidence(tmp_path):
+    catalog = tmp_path / "relationships.json"
+    _write_relationships_catalog(catalog)
     plan = tmp_path / "plan.json"
     result = _invoke(
         [
@@ -241,6 +245,7 @@ def test_relationships_file_plans_the_related_table_and_apply_omits_evidence(tmp
     actions = artifact["actions"]
     assert [action["request"]["layerId"] for action in actions] == [0, 1]
     assert all(action["request"]["targetSchema"] == "reviewed_destination" for action in actions)
+    assert all("targetSrid" not in action["request"] for action in actions)
     relationship = actions[0]["request"]["relationships"][0]
     assert relationship["keyField"] == "Join_ID"
     assert relationship["destinationLayerId"] == 1
@@ -262,6 +267,36 @@ def test_relationships_file_plans_the_related_table_and_apply_omits_evidence(tmp
     assert [item["layerId"] for item in sent] == [0, 1]
     assert all("relationships" not in item for item in sent)
     assert all(item["targetSchema"] == "reviewed_destination" for item in sent)
+    assert all("targetSrid" not in item for item in sent)
+
+
+@responses.activate
+def test_requested_target_srid_reaches_every_related_action(tmp_path):
+    catalog = tmp_path / "relationships.json"
+    _write_relationships_catalog(catalog)
+    plan = tmp_path / "plan.json"
+
+    result = _invoke(
+        [
+            "plan",
+            SOURCE_URL,
+            "--layer-id",
+            "0",
+            "--table-name",
+            "hexes",
+            "--target-srid",
+            "3857",
+            "--relationships-file",
+            str(catalog),
+            "--output",
+            str(plan),
+        ]
+    )
+
+    assert result.exit_code == 0, result.output
+    actions = json.loads(plan.read_text(encoding="utf-8"))["actions"]
+    assert len(actions) == 2
+    assert all(action["request"]["targetSrid"] == 3857 for action in actions)
 
 
 @responses.activate

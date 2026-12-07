@@ -33,7 +33,7 @@ SECRET_TARGET = (
 FIXED_TIME = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
 SCHEMA_HASHES = {
     "esri-footprint-v0.1.json": "a1cda2ba069ef17cedf2cdf86717975c3b124b1000596df3551f8b69e47364e2",
-    "esri-footprint-v0.2.json": "6d690e98eed70ddf1b1937d839c2c90a2ca143f0acc21b3f1fd907da7fe917de",
+    "esri-footprint-v0.2.json": "99006b3999a76935abae209846f7de91a2821e45d6cd1573d582fc52f151cc46",
     "esri-access-footprint-v0.1.json": "4708c22af3f1e71e3ba9c1a054e5af0556f886549bd2bd49e777923f84c056ec",
     "esri-access-footprint-v0.2.json": "b542d56a7bd663d4de312dce61b3d8215b104888409517e34d815996832bf4bc",
 }
