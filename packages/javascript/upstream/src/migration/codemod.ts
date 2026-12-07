@@ -17,9 +17,9 @@ const HONUA_MAP_IMPORT_PATH = "@honua/sdk-js/map";
 const MAPLIBRE_IMPORT_PATH = "maplibre-gl";
 const MAPLIBRE_NAMESPACE = "maplibregl";
 const TODO_MARKER = "TODO(honua-migrate)";
-/** Exact compat tarball that contains every member this codemod emits.
- *  Previously generated pins do not select the SDK 0.3 runtime. */
-export const COMPAT_DEPENDENCY_RANGE = "0.3.1";
+/** Exact compat tarball that contains every member this codemod emits;
+ *  older pins do not select the SDK 0.5 runtime. */
+export const COMPAT_DEPENDENCY_RANGE = "0.5.2";
 /** Package and module the emitted `registerHonuaWidgetKit` call loads the web-component kit from. */
 export const WIDGET_KIT_PACKAGE = "@honua/app-platform";
 export const WIDGET_KIT_MODULE = "@honua/app-platform/web-components";
@@ -29,6 +29,8 @@ export const STALE_COMPAT_DEPENDENCY_RANGES = new Set([
   "0.1.11-beta.0",
   "0.1.15",
   "^0.1.15",
+  "0.3.1",
+  "^0.3.1",
 ]);
 
 /** Custom SDK declarations need review before changing compat's exact runtime peer. */
