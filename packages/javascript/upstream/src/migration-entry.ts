@@ -1,15 +1,15 @@
 export type {
+  ClientMigrationCodemodOptions,
+  ClientMigrationCodemodResult,
   CodemodConstructorKind,
   CodemodFileResult,
   CodemodKindMetrics,
   CodemodMetrics,
   CodemodMetricsByKind,
   CodemodTarget,
-  EsriCompatCodemodOptions,
-  EsriCompatCodemodResult,
   MigrationTodo,
 } from "./migration/codemod.js";
-export { runEsriCompatCodemod, SUPPORTED_ARCGIS_MODULES } from "./migration/codemod.js";
+export { runClientMigrationCodemod, SUPPORTED_ARCGIS_MODULES } from "./migration/codemod.js";
 export type {
   ContentExportManifest,
   ContentExportOptions,

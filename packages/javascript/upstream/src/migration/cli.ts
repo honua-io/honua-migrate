@@ -6,10 +6,10 @@ import type { WebMapJson } from "@honua/sdk/webmap";
 import { parseWebMap } from "@honua/sdk/webmap";
 import { stringifyArtifact } from "./artifact-safety.js";
 import {
+  type ClientMigrationCodemodResult,
   type CodemodMetricsByKind,
   type CodemodTarget,
-  type EsriCompatCodemodResult,
-  runEsriCompatCodemod,
+  runClientMigrationCodemod,
 } from "./codemod.js";
 import {
   type ContentImportReport,
@@ -1055,7 +1055,7 @@ function buildFixtureMetricSnapshot(
   }
 
   const scanReport = scanArcGisUsage(rootDir);
-  const codemodResult = runEsriCompatCodemod({
+  const codemodResult = runClientMigrationCodemod({
     rootDir,
     write: false,
     annotateTodos: false,
@@ -1219,10 +1219,10 @@ interface CodemodExecution {
 
 /** Codemod result for a write that did not run: no file changed, and every scanned import is still on ArcGIS. */
 function unchangedCodemodResult(
-  preview: EsriCompatCodemodResult,
-  residualArcGisModuleSites: EsriCompatCodemodResult["residualArcGisModuleSites"],
-): EsriCompatCodemodResult {
-  const byKind = {} as EsriCompatCodemodResult["metrics"]["byKind"];
+  preview: ClientMigrationCodemodResult,
+  residualArcGisModuleSites: ClientMigrationCodemodResult["residualArcGisModuleSites"],
+): ClientMigrationCodemodResult {
+  const byKind = {} as ClientMigrationCodemodResult["metrics"]["byKind"];
   for (const kind of Object.keys(preview.metrics.byKind) as Array<keyof typeof byKind>) {
     byKind[kind] = { total: 0, autoMigrated: 0, manual: 0 };
   }
@@ -1254,14 +1254,14 @@ function runCodemod(args: ParsedArgs): void {
     annotateTodos: args.annotateTodos,
     target: args.codemodTarget,
   };
-  const preview = runEsriCompatCodemod({ ...codemodOptions, write: false });
+  const preview = runClientMigrationCodemod({ ...codemodOptions, write: false });
   const previewReport = buildJsMigrationReport(args.target, preview, scanReport);
   // A honua-compat --write must not persist a conversion the report tells the app to keep on ArcGIS.
   const stopped = args.write && keepsEsriClient(previewReport.conversion.recommendedMode, args.codemodTarget);
   const codemodResult = stopped
     ? unchangedCodemodResult(preview, scanReport.imports)
     : args.write
-      ? runEsriCompatCodemod({ ...codemodOptions, write: true })
+      ? runClientMigrationCodemod({ ...codemodOptions, write: true })
       : preview;
   const reportBody =
     stopped || args.write ? buildJsMigrationReport(args.target, codemodResult, scanReport) : previewReport;
@@ -2415,7 +2415,7 @@ function printUsage(): void {
       "",
       "Target semantics:",
       "  honua: alias of honua-compat.",
-      "  honua-compat: migrate ArcGIS JS (@arcgis/core) to @honua/sdk-esri-compat.",
+      "  honua-compat: migrate ArcGIS JS (@arcgis/core) to @honua/sdk-client-compat.",
       "  honua-maplibre: migrate supported ArcGIS JS (@arcgis/core) constructs to @honua/sdk-js/map plus maplibre-gl helpers.",
       "  esri-leaflet: migrate ArcGIS JS (@arcgis/core) to a mixed esri-leaflet + compat output.",
       "  Existing esri-leaflet apps generally do not need this codemod.",

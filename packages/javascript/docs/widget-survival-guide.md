@@ -37,7 +37,7 @@ The report inventories every widget usage site (ESM imports, AMD `require([...])
 
 ## Disposition taxonomy
 
-- **Automated** (`automated`): The `honua-js-migrate` codemod deterministically rewrites the import and safe constructor call sites to a Honua compat shim from `@honua/sdk-esri-compat`. Unsafe option literals fall through to an annotated manual TODO.
+- **Automated** (`automated`): The `honua-js-migrate` codemod deterministically rewrites the import and safe constructor call sites to a Honua compat shim from `@honua/sdk-client-compat`. Unsafe option literals fall through to an annotated manual TODO.
 - **Compat shim** (`compat-shim`): A Honua compat shim exists and the codemod rewrites to it, but the widget carries a large interaction surface. Treat the migration as assisted and verify app-specific behavior by hand.
 - **App platform** (`app-platform`): A native Honua element covers this capability. The codemod does not rewrite the widget constructor.
 - **MapLibre plugin** (`maplibre-plugin`): The capability is served by a MapLibre control or community plugin wired up by hand. (Reserved: no widget currently carries this disposition; several `automated` rows note the MapLibre-native control underneath.)
@@ -64,65 +64,65 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 
 | Widget | ESM module | AMD module | Disposition | Target |
 | --- | --- | --- | --- | --- |
-| [AreaMeasurement2D](#areameasurement2d) | `@arcgis/core/widgets/AreaMeasurement2D` | `esri/widgets/AreaMeasurement2D` | `compat-shim` | AreaMeasurement2DCompat from @honua/sdk-esri-compat |
+| [AreaMeasurement2D](#areameasurement2d) | `@arcgis/core/widgets/AreaMeasurement2D` | `esri/widgets/AreaMeasurement2D` | `compat-shim` | AreaMeasurement2DCompat from @honua/sdk-client-compat |
 | [AreaMeasurement3D](#areameasurement3d) | `@arcgis/core/widgets/AreaMeasurement3D` | `esri/widgets/AreaMeasurement3D` | `no-equivalent` | None. Requires 3D scene area measurement. |
 | [Attachments](#attachments) | `@arcgis/core/widgets/Attachments` | `esri/widgets/Attachments` | `app-platform` | honua-attachments lists the names FeatureLayerCompat.queryAttachments returned. The list renders through the widget host. |
-| [Attribution](#attribution) | `@arcgis/core/widgets/Attribution` | `esri/widgets/Attribution` | `automated` | AttributionCompat from @honua/sdk-esri-compat (MapLibre AttributionControl underneath) |
-| [BasemapGallery](#basemapgallery) | `@arcgis/core/widgets/BasemapGallery` | `esri/widgets/BasemapGallery` | `automated` | BasemapGalleryCompat from @honua/sdk-esri-compat |
-| [BasemapLayerList](#basemaplayerlist) | `@arcgis/core/widgets/BasemapLayerList` | `esri/widgets/BasemapLayerList` | `automated` | BasemapLayerListCompat from @honua/sdk-esri-compat |
-| [BasemapToggle](#basemaptoggle) | `@arcgis/core/widgets/BasemapToggle` | `esri/widgets/BasemapToggle` | `automated` | BasemapToggleCompat from @honua/sdk-esri-compat |
+| [Attribution](#attribution) | `@arcgis/core/widgets/Attribution` | `esri/widgets/Attribution` | `automated` | AttributionCompat from @honua/sdk-client-compat (MapLibre AttributionControl underneath) |
+| [BasemapGallery](#basemapgallery) | `@arcgis/core/widgets/BasemapGallery` | `esri/widgets/BasemapGallery` | `automated` | BasemapGalleryCompat from @honua/sdk-client-compat |
+| [BasemapLayerList](#basemaplayerlist) | `@arcgis/core/widgets/BasemapLayerList` | `esri/widgets/BasemapLayerList` | `automated` | BasemapLayerListCompat from @honua/sdk-client-compat |
+| [BasemapToggle](#basemaptoggle) | `@arcgis/core/widgets/BasemapToggle` | `esri/widgets/BasemapToggle` | `automated` | BasemapToggleCompat from @honua/sdk-client-compat |
 | [BatchAttributeForm](#batchattributeform) | `@arcgis/core/widgets/BatchAttributeForm` | `esri/widgets/BatchAttributeForm` | `manual-workaround` | No drop-in widget. Edit each selected feature with FeatureFormCompat and save the batch with FeatureLayerCompat.applyEdits. |
-| [Bookmarks](#bookmarks) | `@arcgis/core/widgets/Bookmarks` | `esri/widgets/Bookmarks` | `automated` | BookmarksCompat from @honua/sdk-esri-compat |
+| [Bookmarks](#bookmarks) | `@arcgis/core/widgets/Bookmarks` | `esri/widgets/Bookmarks` | `automated` | BookmarksCompat from @honua/sdk-client-compat |
 | [BuildingExplorer](#buildingexplorer) | `@arcgis/core/widgets/BuildingExplorer` | `esri/widgets/BuildingExplorer` | `no-equivalent` | None. Requires a SceneView with building scene layers. |
 | [CatalogLayerList](#cataloglayerlist) | `@arcgis/core/widgets/CatalogLayerList` | `esri/widgets/CatalogLayerList` | `no-equivalent` | None. Lists the footprints and dynamic group of an ArcGIS catalog layer, which Honua does not model. |
-| [Compass](#compass) | `@arcgis/core/widgets/Compass` | `esri/widgets/Compass` | `automated` | CompassCompat from @honua/sdk-esri-compat (MapLibre NavigationControl covers the same gesture natively) |
-| [CoordinateConversion](#coordinateconversion) | `@arcgis/core/widgets/CoordinateConversion` | `esri/widgets/CoordinateConversion` | `compat-shim` | CoordinateConversionCompat from @honua/sdk-esri-compat |
+| [Compass](#compass) | `@arcgis/core/widgets/Compass` | `esri/widgets/Compass` | `automated` | CompassCompat from @honua/sdk-client-compat (MapLibre NavigationControl covers the same gesture natively) |
+| [CoordinateConversion](#coordinateconversion) | `@arcgis/core/widgets/CoordinateConversion` | `esri/widgets/CoordinateConversion` | `compat-shim` | CoordinateConversionCompat from @honua/sdk-client-compat |
 | [Daylight](#daylight) | `@arcgis/core/widgets/Daylight` | `esri/widgets/Daylight` | `no-equivalent` | None. Requires a 3D scene with sun/shadow simulation. |
 | [DirectionalPad](#directionalpad) | `@arcgis/core/widgets/DirectionalPad` | `esri/widgets/DirectionalPad` | `manual-workaround` | No drop-in widget. Wire your own pan and rotate buttons to MapViewCompat.goTo. |
-| [Directions](#directions) | `@arcgis/core/widgets/Directions` | `esri/widgets/Directions` | `compat-shim` | DirectionsCompat from @honua/sdk-esri-compat backed by HonuaRouteService (RouteTask parity) |
+| [Directions](#directions) | `@arcgis/core/widgets/Directions` | `esri/widgets/Directions` | `compat-shim` | DirectionsCompat from @honua/sdk-client-compat backed by HonuaRouteService (RouteTask parity) |
 | [DirectLineMeasurement3D](#directlinemeasurement3d) | `@arcgis/core/widgets/DirectLineMeasurement3D` | `esri/widgets/DirectLineMeasurement3D` | `no-equivalent` | None. Requires 3D scene direct-line measurement. |
-| [DistanceMeasurement2D](#distancemeasurement2d) | `@arcgis/core/widgets/DistanceMeasurement2D` | `esri/widgets/DistanceMeasurement2D` | `compat-shim` | DistanceMeasurement2DCompat from @honua/sdk-esri-compat |
-| [Editor](#editor) | `@arcgis/core/widgets/Editor` | `esri/widgets/Editor` | `compat-shim` | EditorCompat from @honua/sdk-esri-compat |
+| [DistanceMeasurement2D](#distancemeasurement2d) | `@arcgis/core/widgets/DistanceMeasurement2D` | `esri/widgets/DistanceMeasurement2D` | `compat-shim` | DistanceMeasurement2DCompat from @honua/sdk-client-compat |
+| [Editor](#editor) | `@arcgis/core/widgets/Editor` | `esri/widgets/Editor` | `compat-shim` | EditorCompat from @honua/sdk-client-compat |
 | [ElevationProfile](#elevationprofile) | `@arcgis/core/widgets/ElevationProfile` | `esri/widgets/ElevationProfile` | `app-platform` | sampleElevations returns one elevation sample per densified vertex when the map has terrain, and the named error terrain-missing with an empty sample list when it does not. |
-| [Expand](#expand) | `@arcgis/core/widgets/Expand` | `esri/widgets/Expand` | `automated` | ExpandCompat from @honua/sdk-esri-compat |
-| [Feature](#feature) | `@arcgis/core/widgets/Feature` | `esri/widgets/Feature` | `automated` | FeatureCompat from @honua/sdk-esri-compat |
-| [FeatureForm](#featureform) | `@arcgis/core/widgets/FeatureForm` | `esri/widgets/FeatureForm` | `compat-shim` | FeatureFormCompat from @honua/sdk-esri-compat |
+| [Expand](#expand) | `@arcgis/core/widgets/Expand` | `esri/widgets/Expand` | `automated` | ExpandCompat from @honua/sdk-client-compat |
+| [Feature](#feature) | `@arcgis/core/widgets/Feature` | `esri/widgets/Feature` | `automated` | FeatureCompat from @honua/sdk-client-compat |
+| [FeatureForm](#featureform) | `@arcgis/core/widgets/FeatureForm` | `esri/widgets/FeatureForm` | `compat-shim` | FeatureFormCompat from @honua/sdk-client-compat |
 | [Features](#features) | `@arcgis/core/widgets/Features` | `esri/widgets/Features` | `app-platform` | honua-feature-pager pages one honua-feature-inspection per selected feature. The pager renders through the widget host. |
-| [FeatureTable](#featuretable) | `@arcgis/core/widgets/FeatureTable` | `esri/widgets/FeatureTable` | `compat-shim` | FeatureTableCompat from @honua/sdk-esri-compat |
-| [FeatureTemplates](#featuretemplates) | `@arcgis/core/widgets/FeatureTemplates` | `esri/widgets/FeatureTemplates` | `automated` | FeatureTemplatesCompat from @honua/sdk-esri-compat |
+| [FeatureTable](#featuretable) | `@arcgis/core/widgets/FeatureTable` | `esri/widgets/FeatureTable` | `compat-shim` | FeatureTableCompat from @honua/sdk-client-compat |
+| [FeatureTemplates](#featuretemplates) | `@arcgis/core/widgets/FeatureTemplates` | `esri/widgets/FeatureTemplates` | `automated` | FeatureTemplatesCompat from @honua/sdk-client-compat |
 | [FloorFilter](#floorfilter) | `@arcgis/core/widgets/FloorFilter` | `esri/widgets/FloorFilter` | `no-equivalent` | None. Filters floor-aware maps by ArcGIS Indoors site, facility, and level, which Honua does not model. |
-| [Fullscreen](#fullscreen) | `@arcgis/core/widgets/Fullscreen` | `esri/widgets/Fullscreen` | `automated` | FullscreenCompat from @honua/sdk-esri-compat (MapLibre FullscreenControl underneath) |
+| [Fullscreen](#fullscreen) | `@arcgis/core/widgets/Fullscreen` | `esri/widgets/Fullscreen` | `automated` | FullscreenCompat from @honua/sdk-client-compat (MapLibre FullscreenControl underneath) |
 | [Histogram](#histogram) | `@arcgis/core/widgets/Histogram` | `esri/widgets/Histogram` | `app-platform` | honua-chart draws equal-interval and quantile bins from the query count, sum, min, max, and average. |
 | [HistogramRangeSlider](#histogramrangeslider) | `@arcgis/core/widgets/HistogramRangeSlider` | `esri/widgets/HistogramRangeSlider` | `app-platform` | The histogram range control on honua-chart writes the chosen range back as a layer definitionExpression filter. |
-| [Home](#home) | `@arcgis/core/widgets/Home` | `esri/widgets/Home` | `automated` | HomeCompat from @honua/sdk-esri-compat |
-| [LayerList](#layerlist) | `@arcgis/core/widgets/LayerList` | `esri/widgets/LayerList` | `automated` | LayerListCompat from @honua/sdk-esri-compat<br>Direct app-platform component: [`<honua-layer-list>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/elements.ts) from `@honua/app-platform/web-components` |
-| [Legend](#legend) | `@arcgis/core/widgets/Legend` | `esri/widgets/Legend` | `automated` | LegendCompat from @honua/sdk-esri-compat<br>Direct app-platform component: [`<honua-legend>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/elements.ts) from `@honua/app-platform/web-components` |
+| [Home](#home) | `@arcgis/core/widgets/Home` | `esri/widgets/Home` | `automated` | HomeCompat from @honua/sdk-client-compat |
+| [LayerList](#layerlist) | `@arcgis/core/widgets/LayerList` | `esri/widgets/LayerList` | `automated` | LayerListCompat from @honua/sdk-client-compat<br>Direct app-platform component: [`<honua-layer-list>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/elements.ts) from `@honua/app-platform/web-components` |
+| [Legend](#legend) | `@arcgis/core/widgets/Legend` | `esri/widgets/Legend` | `automated` | LegendCompat from @honua/sdk-client-compat<br>Direct app-platform component: [`<honua-legend>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/elements.ts) from `@honua/app-platform/web-components` |
 | [LineOfSight](#lineofsight) | `@arcgis/core/widgets/LineOfSight` | `esri/widgets/LineOfSight` | `no-equivalent` | None. Requires 3D scene geometry intersection analysis. |
-| [Locate](#locate) | `@arcgis/core/widgets/Locate` | `esri/widgets/Locate` | `automated` | LocateCompat from @honua/sdk-esri-compat (MapLibre GeolocateControl covers the same behavior natively) |
-| [Measurement](#measurement) | `@arcgis/core/widgets/Measurement` | `esri/widgets/Measurement` | `compat-shim` | MeasurementCompat from @honua/sdk-esri-compat (2D distance/area only)<br>Direct app-platform component: [`<honua-measurement>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/measurement.ts) from `@honua/app-platform/web-components` |
+| [Locate](#locate) | `@arcgis/core/widgets/Locate` | `esri/widgets/Locate` | `automated` | LocateCompat from @honua/sdk-client-compat (MapLibre GeolocateControl covers the same behavior natively) |
+| [Measurement](#measurement) | `@arcgis/core/widgets/Measurement` | `esri/widgets/Measurement` | `compat-shim` | MeasurementCompat from @honua/sdk-client-compat (2D distance/area only)<br>Direct app-platform component: [`<honua-measurement>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/measurement.ts) from `@honua/app-platform/web-components` |
 | [NavigationToggle](#navigationtoggle) | `@arcgis/core/widgets/NavigationToggle` | `esri/widgets/NavigationToggle` | `no-equivalent` | None. Toggles SceneView mouse navigation between pan and rotate; MapLibre 2D navigation has no such mode. |
 | [OrientedImageryViewer](#orientedimageryviewer) | `@arcgis/core/widgets/OrientedImageryViewer` | `esri/widgets/OrientedImageryViewer` | `no-equivalent` | None. Browses images from an ArcGIS oriented imagery layer, which Honua does not serve. |
-| [Popup](#popup) | `@arcgis/core/widgets/Popup` | `esri/widgets/Popup` | `automated` | PopupCompat from @honua/sdk-esri-compat |
-| [Print](#print) | `@arcgis/core/widgets/Print` | `esri/widgets/Print` | `compat-shim` | PrintCompat from @honua/sdk-esri-compat |
-| [ScaleBar](#scalebar) | `@arcgis/core/widgets/ScaleBar` | `esri/widgets/ScaleBar` | `automated` | ScaleBarCompat from @honua/sdk-esri-compat (MapLibre ScaleControl underneath) |
+| [Popup](#popup) | `@arcgis/core/widgets/Popup` | `esri/widgets/Popup` | `automated` | PopupCompat from @honua/sdk-client-compat |
+| [Print](#print) | `@arcgis/core/widgets/Print` | `esri/widgets/Print` | `compat-shim` | PrintCompat from @honua/sdk-client-compat |
+| [ScaleBar](#scalebar) | `@arcgis/core/widgets/ScaleBar` | `esri/widgets/ScaleBar` | `automated` | ScaleBarCompat from @honua/sdk-client-compat (MapLibre ScaleControl underneath) |
 | [ScaleRangeSlider](#scalerangeslider) | `@arcgis/core/widgets/ScaleRangeSlider` | `esri/widgets/ScaleRangeSlider` | `app-platform` | honua-scale-range writes the changed min and max through FeatureLayerCompat.setScaleRange. The control renders through the widget host. |
-| [Search](#search) | `@arcgis/core/widgets/Search` | `esri/widgets/Search` | `automated` | SearchCompat from @honua/sdk-esri-compat backed by the Honua geocoding surface<br>Direct app-platform component: [`<honua-search>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/elements.ts) from `@honua/app-platform/web-components` |
+| [Search](#search) | `@arcgis/core/widgets/Search` | `esri/widgets/Search` | `automated` | SearchCompat from @honua/sdk-client-compat backed by the Honua geocoding surface<br>Direct app-platform component: [`<honua-search>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/elements.ts) from `@honua/app-platform/web-components` |
 | [ShadowCast](#shadowcast) | `@arcgis/core/widgets/ShadowCast` | `esri/widgets/ShadowCast` | `no-equivalent` | None. Requires a 3D scene with shadow accumulation. |
-| [Sketch](#sketch) | `@arcgis/core/widgets/Sketch` | `esri/widgets/Sketch` | `compat-shim` | SketchCompat from @honua/sdk-esri-compat |
+| [Sketch](#sketch) | `@arcgis/core/widgets/Sketch` | `esri/widgets/Sketch` | `compat-shim` | SketchCompat from @honua/sdk-client-compat |
 | [Slice](#slice) | `@arcgis/core/widgets/Slice` | `esri/widgets/Slice` | `no-equivalent` | None. Requires 3D scene slicing. |
 | [Slider](#slider) | `@arcgis/core/widgets/Slider` | `esri/widgets/Slider` | `manual-workaround` | No drop-in widget. Use a native `<input type="range">` or your UI library's slider. |
-| [Swipe](#swipe) | `@arcgis/core/widgets/Swipe` | `esri/widgets/Swipe` | `automated` | SwipeCompat from @honua/sdk-esri-compat |
-| [TableList](#tablelist) | `@arcgis/core/widgets/TableList` | `esri/widgets/TableList` | `automated` | TableListCompat from @honua/sdk-esri-compat |
-| [TimeSlider](#timeslider) | `@arcgis/core/widgets/TimeSlider` | `esri/widgets/TimeSlider` | `compat-shim` | TimeSliderCompat from @honua/sdk-esri-compat |
+| [Swipe](#swipe) | `@arcgis/core/widgets/Swipe` | `esri/widgets/Swipe` | `automated` | SwipeCompat from @honua/sdk-client-compat |
+| [TableList](#tablelist) | `@arcgis/core/widgets/TableList` | `esri/widgets/TableList` | `automated` | TableListCompat from @honua/sdk-client-compat |
+| [TimeSlider](#timeslider) | `@arcgis/core/widgets/TimeSlider` | `esri/widgets/TimeSlider` | `compat-shim` | TimeSliderCompat from @honua/sdk-client-compat |
 | [TimeZoneLabel](#timezonelabel) | `@arcgis/core/widgets/TimeZoneLabel` | `esri/widgets/TimeZoneLabel` | `manual-workaround` | No drop-in widget. Show the time zone yourself, e.g. from Intl.DateTimeFormat().resolvedOptions().timeZone. |
-| [Track](#track) | `@arcgis/core/widgets/Track` | `esri/widgets/Track` | `automated` | TrackCompat from @honua/sdk-esri-compat |
+| [Track](#track) | `@arcgis/core/widgets/Track` | `esri/widgets/Track` | `automated` | TrackCompat from @honua/sdk-client-compat |
 | [UtilityNetworkAssociations](#utilitynetworkassociations) | `@arcgis/core/widgets/UtilityNetworkAssociations` | `esri/widgets/UtilityNetworkAssociations` | `no-equivalent` | None. Manages ArcGIS Utility Network associations. |
 | [UtilityNetworkTrace](#utilitynetworktrace) | `@arcgis/core/widgets/UtilityNetworkTrace` | `esri/widgets/UtilityNetworkTrace` | `no-equivalent` | None. Runs ArcGIS Utility Network named trace configurations. |
 | [UtilityNetworkValidateTopology](#utilitynetworkvalidatetopology) | `@arcgis/core/widgets/UtilityNetworkValidateTopology` | `esri/widgets/UtilityNetworkValidateTopology` | `no-equivalent` | None. Validates ArcGIS Utility Network dirty areas. |
 | [ValuePicker](#valuepicker) | `@arcgis/core/widgets/ValuePicker` | `esri/widgets/ValuePicker` | `manual-workaround` | No drop-in widget. Build your own previous/play/next control; for stepping a time extent, TimeSliderCompat already covers time-aware layers. |
 | [VideoPlayer](#videoplayer) | `@arcgis/core/widgets/VideoPlayer` | `esri/widgets/VideoPlayer` | `no-equivalent` | None. Plays an ArcGIS video layer with its map footprint, which Honua does not serve. |
 | [Weather](#weather) | `@arcgis/core/widgets/Weather` | `esri/widgets/Weather` | `no-equivalent` | None. Requires a 3D scene atmosphere/weather renderer. |
-| [Zoom](#zoom) | `@arcgis/core/widgets/Zoom` | `esri/widgets/Zoom` | `automated` | ZoomCompat from @honua/sdk-esri-compat (MapLibre NavigationControl underneath) |
+| [Zoom](#zoom) | `@arcgis/core/widgets/Zoom` | `esri/widgets/Zoom` | `automated` | ZoomCompat from @honua/sdk-client-compat (MapLibre NavigationControl underneath) |
 
 ## Per-widget details
 
@@ -131,8 +131,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `compat-shim` (Compat shim)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/AreaMeasurement2D`, `esri/widgets/AreaMeasurement2D`
-- Target: AreaMeasurement2DCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/measurement-2d.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/measurement-2d.ts) in honua-sdk-js
+- Target: AreaMeasurement2DCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/measurement-2d.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/measurement-2d.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites, but the shim covers the core workflow rather than the full ArcGIS surface — plan hands-on verification of app-specific behavior after migration. Rendering is not byte-identical to ArcGIS.
 
 ### AreaMeasurement3D
@@ -156,8 +156,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/Attribution`, `esri/widgets/Attribution`
-- Target: AttributionCompat from @honua/sdk-esri-compat (MapLibre AttributionControl underneath)
-- Compat shim source: [`src/esri-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/controls.ts) in honua-sdk-js
+- Target: AttributionCompat from @honua/sdk-client-compat (MapLibre AttributionControl underneath)
+- Compat shim source: [`src/client-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/controls.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### BasemapGallery
@@ -165,8 +165,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.32
 - Modules: `@arcgis/core/widgets/BasemapGallery`, `esri/widgets/BasemapGallery`
-- Target: BasemapGalleryCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/basemap-gallery.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/basemap-gallery.ts) in honua-sdk-js
+- Target: BasemapGalleryCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/basemap-gallery.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/basemap-gallery.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### BasemapLayerList
@@ -174,8 +174,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/BasemapLayerList`, `esri/widgets/BasemapLayerList`
-- Target: BasemapLayerListCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/basemap-layer-list.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/basemap-layer-list.ts) in honua-sdk-js
+- Target: BasemapLayerListCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/basemap-layer-list.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/basemap-layer-list.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### BasemapToggle
@@ -183,8 +183,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.32
 - Modules: `@arcgis/core/widgets/BasemapToggle`, `esri/widgets/BasemapToggle`
-- Target: BasemapToggleCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/controls.ts) in honua-sdk-js
+- Target: BasemapToggleCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/controls.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### BatchAttributeForm
@@ -200,8 +200,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.34
 - Modules: `@arcgis/core/widgets/Bookmarks`, `esri/widgets/Bookmarks`
-- Target: BookmarksCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/bookmarks.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/bookmarks.ts) in honua-sdk-js
+- Target: BookmarksCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/bookmarks.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/bookmarks.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### BuildingExplorer
@@ -225,8 +225,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.32
 - Modules: `@arcgis/core/widgets/Compass`, `esri/widgets/Compass`
-- Target: CompassCompat from @honua/sdk-esri-compat (MapLibre NavigationControl covers the same gesture natively)
-- Compat shim source: [`src/esri-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/controls.ts) in honua-sdk-js
+- Target: CompassCompat from @honua/sdk-client-compat (MapLibre NavigationControl covers the same gesture natively)
+- Compat shim source: [`src/client-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/controls.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### CoordinateConversion
@@ -234,8 +234,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `compat-shim` (Compat shim)
 - Deprecated since: ArcGIS JS 4.34
 - Modules: `@arcgis/core/widgets/CoordinateConversion`, `esri/widgets/CoordinateConversion`
-- Target: CoordinateConversionCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/coordinate-conversion.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/coordinate-conversion.ts) in honua-sdk-js
+- Target: CoordinateConversionCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/coordinate-conversion.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/coordinate-conversion.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites, but the shim covers the core workflow rather than the full ArcGIS surface — plan hands-on verification of app-specific behavior after migration. Rendering is not byte-identical to ArcGIS. Custom coordinate formats beyond the built-in set are not reproduced.
 
 ### Daylight
@@ -259,8 +259,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `compat-shim` (Compat shim)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/Directions`, `esri/widgets/Directions`
-- Target: DirectionsCompat from @honua/sdk-esri-compat backed by HonuaRouteService (RouteTask parity)
-- Compat shim source: [`src/esri-compat/directions.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/directions.ts) in honua-sdk-js
+- Target: DirectionsCompat from @honua/sdk-client-compat backed by HonuaRouteService (RouteTask parity)
+- Compat shim source: [`src/client-compat/directions.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/directions.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites, but the shim covers the core workflow rather than the full ArcGIS surface — plan hands-on verification of app-specific behavior after migration. Rendering is not byte-identical to ArcGIS. The shim renders through the widget host. The maneuver list renders when the route result has steps, and only the summary renders when the result is a polyline with no steps. Service area, closest facility, OD cost matrix, and travel-mode editing stay absent (docs/migration-punch-list.md, parity gap 3).
 
 ### DirectLineMeasurement3D
@@ -276,8 +276,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `compat-shim` (Compat shim)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/DistanceMeasurement2D`, `esri/widgets/DistanceMeasurement2D`
-- Target: DistanceMeasurement2DCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/measurement-2d.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/measurement-2d.ts) in honua-sdk-js
+- Target: DistanceMeasurement2DCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/measurement-2d.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/measurement-2d.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites, but the shim covers the core workflow rather than the full ArcGIS surface — plan hands-on verification of app-specific behavior after migration. Rendering is not byte-identical to ArcGIS.
 
 ### Editor
@@ -285,8 +285,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `compat-shim` (Compat shim)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/Editor`, `esri/widgets/Editor`
-- Target: EditorCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/editor.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/editor.ts) in honua-sdk-js
+- Target: EditorCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/editor.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/editor.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites, but the shim covers the core workflow rather than the full ArcGIS surface — plan hands-on verification of app-specific behavior after migration. Rendering is not byte-identical to ArcGIS. The shim renders through the widget host. Attribute + geometry editing against feature services works; advanced form elements and utility-network editing do not.
 
 ### ElevationProfile
@@ -302,8 +302,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.34
 - Modules: `@arcgis/core/widgets/Expand`, `esri/widgets/Expand`
-- Target: ExpandCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/expand.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/expand.ts) in honua-sdk-js
+- Target: ExpandCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/expand.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/expand.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### Feature
@@ -311,8 +311,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.34
 - Modules: `@arcgis/core/widgets/Feature`, `esri/widgets/Feature`
-- Target: FeatureCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/feature.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/feature.ts) in honua-sdk-js
+- Target: FeatureCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/feature.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/feature.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### FeatureForm
@@ -320,8 +320,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `compat-shim` (Compat shim)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/FeatureForm`, `esri/widgets/FeatureForm`
-- Target: FeatureFormCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/feature-form.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/feature-form.ts) in honua-sdk-js
+- Target: FeatureFormCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/feature-form.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/feature-form.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites, but the shim covers the core workflow rather than the full ArcGIS surface — plan hands-on verification of app-specific behavior after migration. Rendering is not byte-identical to ArcGIS. The shim renders through the widget host. One stored form expression can hide a field and one can write a calculated value. An unknown function fails only that field. This is not a general Arcade interpreter.
 
 ### Features
@@ -337,8 +337,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `compat-shim` (Compat shim)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/FeatureTable`, `esri/widgets/FeatureTable`
-- Target: FeatureTableCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/feature-table.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/feature-table.ts) in honua-sdk-js
+- Target: FeatureTableCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/feature-table.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/feature-table.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites, but the shim covers the core workflow rather than the full ArcGIS surface — plan hands-on verification of app-specific behavior after migration. Rendering is not byte-identical to ArcGIS. The shim renders through the widget host. Related-records and popup interaction flows are exercised by the demo fixtures; column virtualization and attachment editing differ from ArcGIS.
 
 ### FeatureTemplates
@@ -346,8 +346,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/FeatureTemplates`, `esri/widgets/FeatureTemplates`
-- Target: FeatureTemplatesCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/feature-templates.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/feature-templates.ts) in honua-sdk-js
+- Target: FeatureTemplatesCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/feature-templates.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/feature-templates.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### FloorFilter
@@ -363,8 +363,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.32
 - Modules: `@arcgis/core/widgets/Fullscreen`, `esri/widgets/Fullscreen`
-- Target: FullscreenCompat from @honua/sdk-esri-compat (MapLibre FullscreenControl underneath)
-- Compat shim source: [`src/esri-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/controls.ts) in honua-sdk-js
+- Target: FullscreenCompat from @honua/sdk-client-compat (MapLibre FullscreenControl underneath)
+- Compat shim source: [`src/client-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/controls.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### Histogram
@@ -388,8 +388,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.32
 - Modules: `@arcgis/core/widgets/Home`, `esri/widgets/Home`
-- Target: HomeCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/controls.ts) in honua-sdk-js
+- Target: HomeCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/controls.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### LayerList
@@ -397,8 +397,8 @@ A compat-backed row may also list a direct `@honua/app-platform` component. That
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/LayerList`, `esri/widgets/LayerList`
-- Target: LayerListCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/layer-list.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/layer-list.ts) in honua-sdk-js
+- Target: LayerListCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/layer-list.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/layer-list.ts) in honua-sdk-js
 - Direct app-platform component: [`<honua-layer-list>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/elements.ts) from `@honua/app-platform/web-components`
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
@@ -418,8 +418,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.34
 - Modules: `@arcgis/core/widgets/Legend`, `esri/widgets/Legend`
-- Target: LegendCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/legend.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/legend.ts) in honua-sdk-js
+- Target: LegendCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/legend.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/legend.ts) in honua-sdk-js
 - Direct app-platform component: [`<honua-legend>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/elements.ts) from `@honua/app-platform/web-components`
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
@@ -447,8 +447,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.32
 - Modules: `@arcgis/core/widgets/Locate`, `esri/widgets/Locate`
-- Target: LocateCompat from @honua/sdk-esri-compat (MapLibre GeolocateControl covers the same behavior natively)
-- Compat shim source: [`src/esri-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/controls.ts) in honua-sdk-js
+- Target: LocateCompat from @honua/sdk-client-compat (MapLibre GeolocateControl covers the same behavior natively)
+- Compat shim source: [`src/client-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/controls.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### Measurement
@@ -456,8 +456,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `compat-shim` (Compat shim)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/Measurement`, `esri/widgets/Measurement`
-- Target: MeasurementCompat from @honua/sdk-esri-compat (2D distance/area only)
-- Compat shim source: [`src/esri-compat/measurement.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/measurement.ts) in honua-sdk-js
+- Target: MeasurementCompat from @honua/sdk-client-compat (2D distance/area only)
+- Compat shim source: [`src/client-compat/measurement.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/measurement.ts) in honua-sdk-js
 - Direct app-platform component: [`<honua-measurement>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/measurement.ts) from `@honua/app-platform/web-components`
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites, but the shim covers the core workflow rather than the full ArcGIS surface — plan hands-on verification of app-specific behavior after migration. Rendering is not byte-identical to ArcGIS. The shim renders through the widget host. 3D measurement modes are not supported.
 
@@ -493,8 +493,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/Popup`, `esri/widgets/Popup`
-- Target: PopupCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/popup.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/popup.ts) in honua-sdk-js
+- Target: PopupCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/popup.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/popup.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS. Popup actions and fieldInfos format callbacks migrate for the simple case only (docs/migration-punch-list.md, parity gap 5).
 
 ### Print
@@ -502,8 +502,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `compat-shim` (Compat shim)
 - Deprecated since: ArcGIS JS 4.33
 - Modules: `@arcgis/core/widgets/Print`, `esri/widgets/Print`
-- Target: PrintCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/print.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/print.ts) in honua-sdk-js
+- Target: PrintCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/print.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/print.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites, but the shim covers the core workflow rather than the full ArcGIS surface — plan hands-on verification of app-specific behavior after migration. Rendering is not byte-identical to ArcGIS. The shim renders through the widget host. Export goes through the Honua rendering pipeline, not an ArcGIS print service; custom print templates need re-authoring.
 
 ### ScaleBar
@@ -511,8 +511,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.32
 - Modules: `@arcgis/core/widgets/ScaleBar`, `esri/widgets/ScaleBar`
-- Target: ScaleBarCompat from @honua/sdk-esri-compat (MapLibre ScaleControl underneath)
-- Compat shim source: [`src/esri-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/controls.ts) in honua-sdk-js
+- Target: ScaleBarCompat from @honua/sdk-client-compat (MapLibre ScaleControl underneath)
+- Compat shim source: [`src/client-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/controls.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### ScaleRangeSlider
@@ -528,8 +528,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.33
 - Modules: `@arcgis/core/widgets/Search`, `esri/widgets/Search`
-- Target: SearchCompat from @honua/sdk-esri-compat backed by the Honua geocoding surface
-- Compat shim source: [`src/esri-compat/search.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/search.ts) in honua-sdk-js
+- Target: SearchCompat from @honua/sdk-client-compat backed by the Honua geocoding surface
+- Compat shim source: [`src/client-compat/search.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/search.ts) in honua-sdk-js
 - Direct app-platform component: [`<honua-search>`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/web-components/elements.ts) from `@honua/app-platform/web-components`
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS. Custom Locator sources are out of scope (Locator/Geoprocessor parity gap).
 
@@ -557,8 +557,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `compat-shim` (Compat shim)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/Sketch`, `esri/widgets/Sketch`
-- Target: SketchCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/sketch.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/sketch.ts) in honua-sdk-js
+- Target: SketchCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/sketch.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/sketch.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites, but the shim covers the core workflow rather than the full ArcGIS surface — plan hands-on verification of app-specific behavior after migration. Rendering is not byte-identical to ArcGIS. The shim renders through the widget host. Snapping moves a new vertex onto an existing vertex when it is on, and leaves the pointer position when it is off. 3D sketch tools are not reproduced.
 
 ### Slice
@@ -582,8 +582,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.32
 - Modules: `@arcgis/core/widgets/Swipe`, `esri/widgets/Swipe`
-- Target: SwipeCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/swipe.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/swipe.ts) in honua-sdk-js
+- Target: SwipeCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/swipe.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/swipe.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### TableList
@@ -591,8 +591,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/TableList`, `esri/widgets/TableList`
-- Target: TableListCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/table-list.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/table-list.ts) in honua-sdk-js
+- Target: TableListCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/table-list.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/table-list.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### TimeSlider
@@ -600,8 +600,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `compat-shim` (Compat shim)
 - Deprecated since: ArcGIS JS 5.0
 - Modules: `@arcgis/core/widgets/TimeSlider`, `esri/widgets/TimeSlider`
-- Target: TimeSliderCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/time-slider.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/time-slider.ts) in honua-sdk-js
+- Target: TimeSliderCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/time-slider.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/time-slider.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites, but the shim covers the core workflow rather than the full ArcGIS surface — plan hands-on verification of app-specific behavior after migration. Rendering is not byte-identical to ArcGIS. The shim renders through the widget host. Time-aware layer filtering works; stops derived from server time-info metadata should be verified per service.
 
 ### TimeZoneLabel
@@ -617,8 +617,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.32
 - Modules: `@arcgis/core/widgets/Track`, `esri/widgets/Track`
-- Target: TrackCompat from @honua/sdk-esri-compat
-- Compat shim source: [`src/esri-compat/track.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/track.ts) in honua-sdk-js
+- Target: TrackCompat from @honua/sdk-client-compat
+- Compat shim source: [`src/client-compat/track.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/track.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ### UtilityNetworkAssociations
@@ -674,8 +674,8 @@ import "@honua/app-platform/web-components";
 - Disposition: `automated` (Automated)
 - Deprecated since: ArcGIS JS 4.32
 - Modules: `@arcgis/core/widgets/Zoom`, `esri/widgets/Zoom`
-- Target: ZoomCompat from @honua/sdk-esri-compat (MapLibre NavigationControl underneath)
-- Compat shim source: [`src/esri-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/esri-compat/controls.ts) in honua-sdk-js
+- Target: ZoomCompat from @honua/sdk-client-compat (MapLibre NavigationControl underneath)
+- Compat shim source: [`src/client-compat/controls.ts`](https://github.com/honua-io/honua-sdk-js/blob/trunk/src/client-compat/controls.ts) in honua-sdk-js
 - Notes: The honua-migrate codemod rewrites the import and safe constructor call sites deterministically; unsafe option literals fall through to an annotated manual TODO. Rendering goes through the Honua widget host, so CSS selectors and DOM structure are not byte-identical to ArcGIS.
 
 ## Out of scope

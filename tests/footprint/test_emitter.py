@@ -117,6 +117,7 @@ def test_footprint_inventory_includes_layer_count_when_deep() -> None:
         "folder": "Hydrology",
         "layerCount": 1,
         "serviceKind": "featureService",
+        "capabilities": ["Query", "Sync"],
     }
 
 

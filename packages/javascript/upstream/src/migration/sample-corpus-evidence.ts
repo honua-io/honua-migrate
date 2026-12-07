@@ -1,11 +1,11 @@
 import path from "node:path";
 
 import {
+  type ClientMigrationCodemodResult,
   type CodemodConstructorKind,
   type CodemodTarget,
-  type EsriCompatCodemodResult,
   type MigrationTodo,
-  runEsriCompatCodemod,
+  runClientMigrationCodemod,
 } from "./codemod.js";
 import {
   type ArcGisServiceReference,
@@ -166,9 +166,9 @@ function buildSampleEvidence(
     return buildSkippedEvidence(sample, analysis, codemodTarget, skipReason);
   }
 
-  let codemodResult: EsriCompatCodemodResult;
+  let codemodResult: ClientMigrationCodemodResult;
   try {
-    codemodResult = runEsriCompatCodemod({
+    codemodResult = runClientMigrationCodemod({
       rootDir: path.resolve(manifestDir, sample.fixture.root),
       target: codemodTarget,
       write: false,
@@ -185,7 +185,7 @@ function buildMigratedEvidence(
   sample: EsriSampleCorpusSample,
   analysis: EsriSampleFixtureAnalysis,
   codemodTarget: CodemodTarget,
-  codemodResult: EsriCompatCodemodResult,
+  codemodResult: ClientMigrationCodemodResult,
 ): EsriSampleEvidenceRecord {
   const metrics = codemodResult.metrics;
   const classification: EsriSampleEvidenceClassification = {

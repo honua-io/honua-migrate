@@ -7,6 +7,6 @@ export function getPreparedMigrationCliPath(): string {
   return path.resolve(import.meta.dirname, "../../dist/migration/cli.js");
 }
 
-export function getPreparedEsriCompatEntryPath(): string {
-  return pathToFileURL(createRequire(import.meta.url).resolve("@honua/sdk-esri-compat")).href;
+export function getPreparedClientCompatEntryPath(): string {
+  return pathToFileURL(createRequire(import.meta.url).resolve("@honua/sdk-client-compat")).href;
 }

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { EsriCompatCodemodResult } from "../src/migration/codemod.js";
+import type { ClientMigrationCodemodResult } from "../src/migration/codemod.js";
 import { buildJsMigrationReport } from "../src/migration/report.js";
 import type { ArcGisScanReport } from "../src/migration/scanner.js";
 
-function createCodemodResult(): EsriCompatCodemodResult {
+function createCodemodResult(): ClientMigrationCodemodResult {
   return {
     rootDir: "/tmp/app",
     target: "honua-compat",

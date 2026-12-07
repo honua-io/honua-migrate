@@ -83,14 +83,9 @@
   "publicSdkDependencies": [
     "@honua/sdk/map",
     "@honua/sdk/webmap",
-    "@honua/sdk-esri-compat"
+    "@honua/sdk-client-compat"
   ],
-  "blockedInternalDependencies": [
-    {
-      "feature": "workbench artifact regeneration security harness",
-      "reason": "depends on source-repository scripts and prepared build ownership; imported workbench model is tested, generator migration remains #100"
-    }
-  ],
+  "blockedInternalDependencies": [],
   "safety": {
     "default": "read-only",
     "codemodWrite": "requires --write",
@@ -110,11 +105,7 @@
   "validation": {
     "vitestFiles": 32,
     "vitestTests": 282,
-    "excludedSourceSdkSuiteCount": 3,
-    "excludedSourceSdkSuites": [
-      "upstream/test/migration-workbench-artifacts.test.ts",
-      "upstream/test/migration-workbench-artifacts-security.test.ts",
-      "upstream/test/migration-workbench-vite.test.ts"
-    ]
+    "excludedSourceSdkSuiteCount": 0,
+    "excludedSourceSdkSuites": []
   }
 }

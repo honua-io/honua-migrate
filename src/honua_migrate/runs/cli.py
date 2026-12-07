@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -13,11 +14,11 @@ from ..contracts import (
     EXIT_APPLY_REFUSED,
     EXIT_INPUT_ERROR,
     EXIT_PARTIAL,
-    EXIT_UNAVAILABLE,
     MigrationError,
 )
 from .orchestration import (
     ExecutionReceipt,
+    ExecutorUnavailableError,
     MigrationExecutor,
     load_plan,
     resume_run,
@@ -27,6 +28,11 @@ from .reconciliation import reconcile_run
 
 ExecutorFactory = Callable[[Mapping[str, Any]], MigrationExecutor]
 _EXECUTORS: dict[str, ExecutorFactory] = {}
+_SERVICE_NAME = re.compile(r"[a-z][a-z0-9-]{0,63}")
+_SERVICE_APPLY_COMMANDS = {
+    "arcgis": "honua-migrate services geoservices-rest apply",
+    "geoserver": "honua-migrate services geoserver apply",
+}
 
 
 def register_executor(service: str, factory: ExecutorFactory) -> None:
@@ -35,19 +41,28 @@ def register_executor(service: str, factory: ExecutorFactory) -> None:
     _EXECUTORS[service] = factory
 
 
+def _missing_adapter_message(service: str) -> str:
+    if _SERVICE_NAME.fullmatch(service) is None:
+        return "No execution adapter is installed for this migration service."
+    message = f"No execution adapter is installed for the '{service}' migration service."
+    service_command = _SERVICE_APPLY_COMMANDS.get(service)
+    if service_command is not None:
+        message += f" Apply this plan with `{service_command}`."
+    return message
+
+
+def _require_registered_executor(service: str) -> None:
+    if service not in _EXECUTORS:
+        raise ExecutorUnavailableError(_missing_adapter_message(service))
+
+
 def _executor(service: str, config: Mapping[str, Any]) -> MigrationExecutor:
-    factory = _EXECUTORS.get(service)
-    if factory is None:
-        raise MigrationError(
-            "No execution adapter is installed for this migration service.",
-            exit_code=EXIT_UNAVAILABLE,
-        )
+    _require_registered_executor(service)
     try:
-        return factory(config)
+        return _EXECUTORS[service](config)
     except Exception as exc:
-        raise MigrationError(
-            "Unable to initialize the migration execution adapter.",
-            exit_code=EXIT_UNAVAILABLE,
+        raise ExecutorUnavailableError(
+            "Unable to initialize the migration execution adapter."
         ) from exc
 
 
@@ -111,6 +126,7 @@ def apply_run_command(
             "Explicit acknowledgement is required before migration writes.",
             exit_code=EXIT_APPLY_REFUSED,
         )
+    _require_registered_executor(plan["service"])
     raw_config = _config(config)
     result = start_run(
         plan_path,
