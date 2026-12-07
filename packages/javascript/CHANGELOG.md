@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.0-beta.0](https://github.com/honua-io/honua-migrate/compare/javascript-v0.4.0-beta.0...javascript-v0.5.0-beta.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **javascript:** the codemod entry point, result and options types are renamed with no aliases, and migrated apps depend on @honua/sdk-client-compat instead of the deprecated compat package.
+
+### Bug Fixes
+
+* **deps:** bump the javascript group across 1 directory with 10 updates ([#297](https://github.com/honua-io/honua-migrate/issues/297)) ([b6eac38](https://github.com/honua-io/honua-migrate/commit/b6eac38eef31f79dcc3d2d4339f9b27f3877576f))
+* honest outcomes for verdict, imports, apply and the JS widget kit ([#304](https://github.com/honua-io/honua-migrate/issues/304)) ([a399c17](https://github.com/honua-io/honua-migrate/commit/a399c17f5f1759f051656ae7718d9d9140ab7f40)), closes [#298](https://github.com/honua-io/honua-migrate/issues/298)
+
+
+### Code Refactoring
+
+* **javascript:** move the codemod to @honua/sdk-client-compat ([#295](https://github.com/honua-io/honua-migrate/issues/295)) ([0965563](https://github.com/honua-io/honua-migrate/commit/096556396d384ef0fea4405765bd402bf4959251))
+
 ## [0.4.0-beta.0](https://github.com/honua-io/honua-migrate/compare/javascript-v0.3.0-beta.0...javascript-v0.4.0-beta.0) (2026-11-10)
 
 
