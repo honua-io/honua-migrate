@@ -418,14 +418,14 @@ def expand_service_plan(origin: Mapping[str, Any], catalog: Mapping[str, Any]) -
             "serviceUrl": origin["serviceUrl"],
             "layerId": related_id,
             "tableName": table_name,
-            "targetSrid": origin["targetSrid"],
             "overwriteExisting": origin["overwriteExisting"],
             "maxRetries": origin["maxRetries"],
             "requestTimeoutSeconds": origin["requestTimeoutSeconds"],
             "autoPublish": origin["autoPublish"],
         }
-        if "targetSchema" in origin:
-            request["targetSchema"] = origin["targetSchema"]
+        for inherited in ("targetSchema", "targetSrid"):
+            if inherited in origin:
+                request[inherited] = origin[inherited]
         if isinstance(service_name, str) and service_name:
             request["serviceName"] = f"{service_name}-rel-{related_id}"
         actions.append({"kind": "arcgis-service-import", "request": request})
@@ -674,7 +674,11 @@ def plan_command(
     output: Path = typer.Option(..., "--output", help="Path for the versioned plan artifact."),
     force: bool = typer.Option(False, "--force", help="Replace an existing plan artifact."),
     target_schema: str | None = typer.Option(None),
-    target_srid: int = typer.Option(4326, min=1),
+    target_srid: int | None = typer.Option(
+        None,
+        min=1,
+        help="Reproject into this SRID. Omit to keep the source layer's spatial reference.",
+    ),
     overwrite_existing: bool = typer.Option(False),
     batch_size: int | None = typer.Option(None, min=1),
     max_retries: int = typer.Option(3, min=0, max=20),
@@ -692,8 +696,8 @@ def plan_command(
     """Create a local, machine-readable apply plan without mutating either system."""
     try:
         request: dict[str, Any] = {"serviceUrl": _safe_url(service_url)}
-        request.update({"layerId": layer_id, "tableName": table_name, "targetSrid": target_srid, "overwriteExisting": overwrite_existing, "maxRetries": max_retries, "requestTimeoutSeconds": request_timeout_seconds, "autoPublish": auto_publish})
-        for key, value in {"targetSchema": target_schema, "batchSize": batch_size, "serviceName": service_name, "whereClause": where_clause, "outputFields": output_fields}.items():
+        request.update({"layerId": layer_id, "tableName": table_name, "overwriteExisting": overwrite_existing, "maxRetries": max_retries, "requestTimeoutSeconds": request_timeout_seconds, "autoPublish": auto_publish})
+        for key, value in {"targetSchema": target_schema, "targetSrid": target_srid, "batchSize": batch_size, "serviceName": service_name, "whereClause": where_clause, "outputFields": output_fields}.items():
             if value is not None:
                 request[key] = value
         actions: tuple[dict[str, Any], ...]
