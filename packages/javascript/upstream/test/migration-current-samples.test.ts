@@ -213,7 +213,7 @@ describe("current ArcGIS sample corpus", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
-    expect(manifest.dependencies["@honua/sdk-client-compat"]).toBe("0.3.1");
+    expect(manifest.dependencies["@honua/sdk-client-compat"]).toBe("0.5.2");
   });
 
   it("leaves Locator and a Point passed to it on Esri when the constructor is not only url", () => {
@@ -313,7 +313,7 @@ describe("current ArcGIS sample corpus", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
-    expect(manifest.dependencies["@honua/sdk-client-compat"]).toBe("0.3.1");
+    expect(manifest.dependencies["@honua/sdk-client-compat"]).toBe("0.5.2");
   });
 
   it("removes a js.arcgis.com worker loader and keeps a config file that sets an api key", () => {
@@ -537,7 +537,7 @@ describe("current ArcGIS sample corpus", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
     };
-    expect(manifest.dependencies["@honua/sdk-client-compat"]).toBe("0.3.1");
+    expect(manifest.dependencies["@honua/sdk-client-compat"]).toBe("0.5.2");
     expect(codemodResult.errors).toBeUndefined();
     const html = fs.readFileSync(path.join(dir, "index.html"), "utf8");
     const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)?.[1];

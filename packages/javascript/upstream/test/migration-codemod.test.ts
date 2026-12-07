@@ -4472,7 +4472,7 @@ describe("PR 172 review regressions", () => {
     expect(fs.readFileSync(path.join(src, "main.ts"), "utf8")).toContain("new LocatorCompat(");
     expect(
       JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies["@honua/sdk-client-compat"],
-    ).toBe("0.3.1");
+    ).toBe("0.5.2");
     expect(fs.existsSync(path.join(src, "package.json"))).toBe(false);
   });
 
@@ -4492,7 +4492,7 @@ describe("PR 172 review regressions", () => {
     ).toBe("workspace:*");
   });
 
-  it.each(["^0.1.2-beta.0", "^0.1.9-beta.0", "0.1.11-beta.0", "0.1.15", "^0.1.15"])(
+  it.each(["^0.1.2-beta.0", "^0.1.9-beta.0", "0.1.11-beta.0", "0.1.15", "^0.1.15", "0.3.1", "^0.3.1"])(
     "replaces a stale %s pin when a later run adds no compat import",
     (staleRange) => {
       const root = makeTempProject();
@@ -4507,16 +4507,18 @@ describe("PR 172 review regressions", () => {
       expect(fs.readFileSync(path.join(root, "main.ts"), "utf8")).toBe(source);
       expect(
         JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies["@honua/sdk-client-compat"],
-      ).toBe("0.3.1");
+      ).toBe("0.5.2");
     },
   );
 
   it.each([
     ["0.1.11-beta.0", "0.1.11-beta.0"],
     ["0.1.11-beta.0", "0.1.15"],
-    ["0.1.11-beta.0", "0.3.1"],
+    ["0.1.11-beta.0", "0.5.2"],
     ["^0.1.15", "0.1.15"],
-    ["^0.1.15", "0.3.1"],
+    ["^0.1.15", "0.5.2"],
+    ["0.3.1", "0.3.1"],
+    ["^0.3.1", "0.5.2"],
   ])("keeps SDK %s aligned with compat %s", (sdk, compat) => {
     const root = makeTempProject();
     fs.writeFileSync(
@@ -4534,8 +4536,8 @@ describe("PR 172 review regressions", () => {
     );
     runClientMigrationCodemod({ rootDir: root, write: true });
     expect(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).dependencies).toEqual({
-      "@honua/sdk": "0.3.1",
-      "@honua/sdk-client-compat": "0.3.1",
+      "@honua/sdk": "0.5.2",
+      "@honua/sdk-client-compat": "0.5.2",
     });
   });
 
