@@ -111,8 +111,8 @@ function runCli(args: readonly string[]): ReturnType<typeof spawnSync> {
 
 // The five packages a honua-compat migration adds to an app that declares none of them.
 const COMPAT_ADDITIONS: Array<[string, string, string, string, boolean]> = [
-  ["add", "dependencies", "@honua/sdk", "0.2.3", false],
-  ["add", "dependencies", "@honua/sdk-esri-compat", "0.2.3", false],
+  ["add", "dependencies", "@honua/sdk", "0.3.1", false],
+  ["add", "dependencies", "@honua/sdk-client-compat", "0.3.1", false],
   ["add", "dependencies", "@bufbuild/protobuf", "^2.15.0", true],
   ["add", "dependencies", "@connectrpc/connect", "^2.2.0", true],
   ["add", "dependencies", "@connectrpc/connect-web", "^2.2.0", true],
@@ -132,7 +132,7 @@ describe("JS migration pipeline", () => {
       packages: Record<string, { version?: string }>;
     };
 
-    expect(COMPAT_DEPENDENCY_RANGE).toBe(HONUA_COMPAT_RUNTIME_DEPENDENCIES["@honua/sdk-esri-compat"]);
+    expect(COMPAT_DEPENDENCY_RANGE).toBe(HONUA_COMPAT_RUNTIME_DEPENDENCIES["@honua/sdk-client-compat"]);
     for (const [name, version] of Object.entries(HONUA_COMPAT_RUNTIME_DEPENDENCIES)) {
       expect(version, name).toMatch(/^\d+\.\d+\.\d+$/);
       expect(manifest.dependencies[name], name).toBe(`^${version}`);
@@ -140,6 +140,52 @@ describe("JS migration pipeline", () => {
     }
     for (const [name, range] of Object.entries(HONUA_COMPAT_BUNDLER_WORKAROUND_DEPENDENCIES)) {
       expect(manifest.devDependencies[name], name).toBe(range);
+    }
+  });
+
+  it("plans the package behind every bare specifier a migrated widget app imports", () => {
+    const app = writeApp({
+      "package.json": `${JSON.stringify({ name: "widget-app", private: true, type: "module" }, null, 2)}\n`,
+      "src/main.ts": [
+        'import Map from "@arcgis/core/Map";',
+        'import MapView from "@arcgis/core/views/MapView";',
+        'import Legend from "@arcgis/core/widgets/Legend";',
+        "",
+        'const map = new Map({ basemap: "streets-vector" });',
+        'const view = new MapView({ map, container: "view" });',
+        'export const legend = new Legend({ view, container: "legend" });',
+        "",
+      ].join("\n"),
+    });
+
+    const plan = planJsMigration({ appRoot: app });
+    const reviewCopy = path.join(tempRoot(), "review");
+    fs.cpSync(app, reviewCopy, { recursive: true });
+    const applied = gitApply(reviewCopy, plan.patch);
+    expect(applied.status, `${applied.stdout}${applied.stderr}`).toBe(0);
+    const migrated = readTree(reviewCopy);
+
+    expect(migrated["src/main.ts"]).toContain(
+      'registerHonuaWidgetKit(() => import("@honua/app-platform/web-components"))',
+    );
+    expect(summarizeChanges(plan.dependencyChanges)).toContainEqual([
+      "add",
+      "dependencies",
+      "@honua/app-platform",
+      COMPAT_DEPENDENCY_RANGE,
+      false,
+    ]);
+    const declared = new Set(Object.keys(JSON.parse(migrated["package.json"]).dependencies));
+    const specifiers = [...migrated["src/main.ts"].matchAll(/(?:from\s+|import\()\s*"([^"./][^"]*)"/g)].map(
+      (match) => match[1],
+    );
+    expect(specifiers.length).toBeGreaterThan(0);
+    for (const specifier of specifiers) {
+      const packageName = specifier
+        .split("/")
+        .slice(0, specifier.startsWith("@") ? 2 : 1)
+        .join("/");
+      expect(declared, specifier).toContain(packageName);
     }
   });
 
@@ -252,8 +298,8 @@ describe("JS migration pipeline", () => {
         "@bufbuild/protobuf": "^2.15.0",
         "@connectrpc/connect": "^2.2.0",
         "@connectrpc/connect-web": "^2.2.0",
-        "@honua/sdk": "0.2.3",
-        "@honua/sdk-esri-compat": "0.2.3",
+        "@honua/sdk": "0.3.1",
+        "@honua/sdk-client-compat": "0.3.1",
         "maplibre-gl": "^6.4.1",
       },
       devDependencies: {
@@ -349,8 +395,8 @@ describe("JS migration pipeline", () => {
           private: true,
           dependencies: {
             "@arcgis/core": "^4.34.8",
-            "@honua/sdk": "0.2.3",
-            "@honua/sdk-esri-compat": "^0.1.2-beta.0",
+            "@honua/sdk": "0.3.1",
+            "@honua/sdk-client-compat": "^0.1.2-beta.0",
           },
         },
         null,
@@ -363,7 +409,7 @@ describe("JS migration pipeline", () => {
 
     expect(plan.mode).toBe("complete-honua-conversion");
     expect(summarizeChanges(plan.dependencyChanges)).toEqual([
-      ["update", "dependencies", "@honua/sdk-esri-compat", "0.2.3", false],
+      ["update", "dependencies", "@honua/sdk-client-compat", "0.3.1", false],
       ["add", "dependencies", "@bufbuild/protobuf", "^2.15.0", true],
       ["add", "dependencies", "@connectrpc/connect", "^2.2.0", true],
       ["add", "dependencies", "@connectrpc/connect-web", "^2.2.0", true],
@@ -373,20 +419,20 @@ describe("JS migration pipeline", () => {
     expect(plan.dependencyChanges[0].reason).toBe(
       "The declared range does not select the compat tarball that contains the members the codemod emits.",
     );
-    expect(plan.patch).toContain('"@honua/sdk-esri-compat": "0.2.3"');
+    expect(plan.patch).toContain('"@honua/sdk-client-compat": "0.3.1"');
 
     const report = applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
 
     expect(report.verdict).toBe("unvalidated");
     expect(report.stages.find((stage) => stage.stage === "dependencies")?.detail).toContain(
-      "Updated: @honua/sdk-esri-compat",
+      "Updated: @honua/sdk-client-compat",
     );
     expect(JSON.parse(readTree(app)["package.json"]).dependencies).toEqual({
       "@bufbuild/protobuf": "^2.15.0",
       "@connectrpc/connect": "^2.2.0",
       "@connectrpc/connect-web": "^2.2.0",
-      "@honua/sdk": "0.2.3",
-      "@honua/sdk-esri-compat": "0.2.3",
+      "@honua/sdk": "0.3.1",
+      "@honua/sdk-client-compat": "0.3.1",
       "maplibre-gl": "^6.4.1",
     });
   });
@@ -402,7 +448,7 @@ describe("JS migration pipeline", () => {
         private: true,
         dependencies: {
           "@honua/sdk": sdk,
-          "@honua/sdk-esri-compat": compat,
+          "@honua/sdk-client-compat": compat,
         },
       }),
       "src/main.ts": MAP_ONLY_SOURCE,
@@ -413,13 +459,13 @@ describe("JS migration pipeline", () => {
         .filter((change) => change.action === "update")
         .map((change) => [change.name, change.version]),
     ).toEqual([
-      ["@honua/sdk", "0.2.3"],
-      ["@honua/sdk-esri-compat", "0.2.3"],
+      ["@honua/sdk", "0.3.1"],
+      ["@honua/sdk-client-compat", "0.3.1"],
     ]);
     applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
     const dependencies = JSON.parse(readTree(app)["package.json"]).dependencies;
-    expect(dependencies["@honua/sdk"]).toBe("0.2.3");
-    expect(dependencies["@honua/sdk-esri-compat"]).toBe("0.2.3");
+    expect(dependencies["@honua/sdk"]).toBe("0.3.1");
+    expect(dependencies["@honua/sdk-client-compat"]).toBe("0.3.1");
   });
 
   it.each([
@@ -432,29 +478,29 @@ describe("JS migration pipeline", () => {
       "package.json": JSON.stringify({
         dependencies: { "@honua/sdk": "0.1.11-beta.0" },
         ...(section === "dependencies"
-          ? { dependencies: { "@honua/sdk": "0.1.11-beta.0", "@honua/sdk-esri-compat": compat } }
-          : { [section]: { "@honua/sdk-esri-compat": compat } }),
+          ? { dependencies: { "@honua/sdk": "0.1.11-beta.0", "@honua/sdk-client-compat": compat } }
+          : { [section]: { "@honua/sdk-client-compat": compat } }),
       }),
       "src/main.ts": MAP_ONLY_SOURCE,
     });
     const plan = planJsMigration({ appRoot: app });
     expect(plan.dependencyChanges.some((change) => change.name === "@honua/sdk")).toBe(false);
-    expect(plan.dependencyChanges.some((change) => change.name === "@honua/sdk-esri-compat")).toBe(false);
+    expect(plan.dependencyChanges.some((change) => change.name === "@honua/sdk-client-compat")).toBe(false);
     applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
     const manifest = JSON.parse(readTree(app)["package.json"]);
     expect(manifest.dependencies["@honua/sdk"]).toBe("0.1.11-beta.0");
-    expect(manifest[section]["@honua/sdk-esri-compat"]).toBe(compat);
+    expect(manifest[section]["@honua/sdk-client-compat"]).toBe(compat);
   });
 
   it.each([
     ["0.1.15", "0.1.15"],
     ["^0.1.15", "0.1.15"],
     ["^0.1.15", "^0.1.15"],
-    ["^0.1.15", "0.2.3"],
+    ["^0.1.15", "0.3.1"],
   ])("reviews dependency-only upgrades for a converted app with SDK %s and compat %s", (sdk, compat) => {
     const app = writeApp({
-      "package.json": JSON.stringify({ dependencies: { "@honua/sdk": sdk, "@honua/sdk-esri-compat": compat } }),
-      "src/main.ts": 'import { Map } from "@honua/sdk-esri-compat";\nexport const map = new Map({});\n',
+      "package.json": JSON.stringify({ dependencies: { "@honua/sdk": sdk, "@honua/sdk-client-compat": compat } }),
+      "src/main.ts": 'import { Map } from "@honua/sdk-client-compat";\nexport const map = new Map({});\n',
     });
     const before = readTree(app);
     const plan = planJsMigration({ appRoot: app });
@@ -462,15 +508,15 @@ describe("JS migration pipeline", () => {
     expect(plan.mode).toBeNull();
     expect(plan.sourceChanges).toEqual([]);
     expect(plan.manifest?.changed).toBe(true);
-    expect(plan.patch).toContain('"@honua/sdk": "0.2.3"');
+    expect(plan.patch).toContain('"@honua/sdk": "0.3.1"');
     expect(plan.patch).not.toContain("src/main.ts");
 
     const report = applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
     const after = readTree(app);
     expect(after["src/main.ts"]).toBe(before["src/main.ts"]);
     expect(JSON.parse(after["package.json"]).dependencies).toMatchObject({
-      "@honua/sdk": "0.2.3",
-      "@honua/sdk-esri-compat": "0.2.3",
+      "@honua/sdk": "0.3.1",
+      "@honua/sdk-client-compat": "0.3.1",
     });
     expect(report.stages.find((stage) => stage.stage === "dependencies")?.status).toBe("passed");
     expect(report.stages.find((stage) => stage.stage === "codemod")?.status).toBe("not-run");
@@ -481,8 +527,10 @@ describe("JS migration pipeline", () => {
 
   it.each(["src/main.ts", "package.json"])("refuses a dependency-only upgrade after %s changes", (file) => {
     const app = writeApp({
-      "package.json": JSON.stringify({ dependencies: { "@honua/sdk": "^0.1.15", "@honua/sdk-esri-compat": "0.1.15" } }),
-      "src/main.ts": 'import { Map } from "@honua/sdk-esri-compat";\n',
+      "package.json": JSON.stringify({
+        dependencies: { "@honua/sdk": "^0.1.15", "@honua/sdk-client-compat": "0.1.15" },
+      }),
+      "src/main.ts": 'import { Map } from "@honua/sdk-client-compat";\n',
     });
     const plan = planJsMigration({ appRoot: app });
     expect(plan.mode).toBeNull();
@@ -498,9 +546,9 @@ describe("JS migration pipeline", () => {
   it.each([undefined, "workspace:*", "0.1.14"])("leaves a non-converting app with compat %s untouched", (compat) => {
     const app = writeApp({
       "package.json": JSON.stringify({
-        dependencies: { "@honua/sdk": "^0.1.15", ...(compat ? { "@honua/sdk-esri-compat": compat } : {}) },
+        dependencies: { "@honua/sdk": "^0.1.15", ...(compat ? { "@honua/sdk-client-compat": compat } : {}) },
       }),
-      "src/main.ts": compat ? 'import { Map } from "@honua/sdk-esri-compat";\n' : "export const value = 1;\n",
+      "src/main.ts": compat ? 'import { Map } from "@honua/sdk-client-compat";\n' : "export const value = 1;\n",
     });
     const before = readTree(app);
     const plan = planJsMigration({ appRoot: app });
@@ -519,7 +567,7 @@ describe("JS migration pipeline", () => {
           dependencies: {
             "@arcgis/core": "^4.34.8",
             "@honua/sdk": "0.1.15",
-            "@honua/sdk-esri-compat": "workspace:*",
+            "@honua/sdk-client-compat": "workspace:*",
           },
         },
         null,
@@ -530,29 +578,29 @@ describe("JS migration pipeline", () => {
 
     const plan = planJsMigration({ appRoot: app });
 
-    expect(plan.dependencyChanges.some((change) => change.name === "@honua/sdk-esri-compat")).toBe(false);
+    expect(plan.dependencyChanges.some((change) => change.name === "@honua/sdk-client-compat")).toBe(false);
     const report = applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
     expect(report.verdict).toBe("unvalidated");
-    expect(JSON.parse(readTree(app)["package.json"]).dependencies["@honua/sdk-esri-compat"]).toBe("workspace:*");
+    expect(JSON.parse(readTree(app)["package.json"]).dependencies["@honua/sdk-client-compat"]).toBe("workspace:*");
   });
 
   it.each(["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"])(
     "does not add an incompatible SDK beside a custom compat declaration in %s",
     (section) => {
       const app = writeApp({
-        "package.json": JSON.stringify({ [section]: { "@honua/sdk-esri-compat": "workspace:*" } }),
+        "package.json": JSON.stringify({ [section]: { "@honua/sdk-client-compat": "workspace:*" } }),
         "src/main.ts": MAP_ONLY_SOURCE,
       });
       const plan = planJsMigration({ appRoot: app });
       expect(
-        plan.dependencyChanges.some((change) => ["@honua/sdk", "@honua/sdk-esri-compat"].includes(change.name)),
+        plan.dependencyChanges.some((change) => ["@honua/sdk", "@honua/sdk-client-compat"].includes(change.name)),
       ).toBe(false);
-      expect(plan.holds.some((hold) => hold.message.includes(`${section}: @honua/sdk-esri-compat workspace:*`))).toBe(
+      expect(plan.holds.some((hold) => hold.message.includes(`${section}: @honua/sdk-client-compat workspace:*`))).toBe(
         true,
       );
       const report = applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
       const manifest = JSON.parse(readTree(app)["package.json"]);
-      expect(manifest[section]["@honua/sdk-esri-compat"]).toBe("workspace:*");
+      expect(manifest[section]["@honua/sdk-client-compat"]).toBe("workspace:*");
       expect(manifest.dependencies?.["@honua/sdk"]).toBeUndefined();
       expect(report.verdict).toBe("unvalidated");
     },
@@ -577,18 +625,20 @@ describe("JS migration pipeline", () => {
       const app = writeApp({
         "package.json": JSON.stringify({
           dependencies: { "@honua/sdk": "0.1.15" },
-          [section]: { "@honua/sdk-esri-compat": "0.1.15" },
+          [section]: { "@honua/sdk-client-compat": "0.1.15" },
         }),
-        "src/main.ts": 'import { MapCompat } from "@honua/sdk-esri-compat";\nexport const map = new MapCompat({});\n',
+        "src/main.ts": 'import { MapCompat } from "@honua/sdk-client-compat";\nexport const map = new MapCompat({});\n',
       });
       const before = readTree(app);
       const plan = planJsMigration({ appRoot: app });
       expect(plan.mode).toBeNull();
       expect(plan.dependencyChanges).toEqual([]);
       expect(plan.patch).toBe("");
-      expect(plan.holds.some((hold) => hold.message.includes(`${section}: @honua/sdk-esri-compat 0.1.15`))).toBe(true);
+      expect(plan.holds.some((hold) => hold.message.includes(`${section}: @honua/sdk-client-compat 0.1.15`))).toBe(
+        true,
+      );
       const report = applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
-      expect(report.residualWork.some((item) => item.source === "hold" && item.action.includes("0.2.3"))).toBe(true);
+      expect(report.residualWork.some((item) => item.source === "hold" && item.action.includes("0.3.1"))).toBe(true);
       expect(report.verdict).toBe("unvalidated");
       expect(readTree(app)).toEqual(before);
     },
@@ -604,7 +654,7 @@ describe("JS migration pipeline", () => {
             ...HONUA_COMPAT_BUNDLER_WORKAROUND_DEPENDENCIES,
             "maplibre-gl": "^6.4.1",
           },
-          [section]: { "@honua/sdk-esri-compat": "workspace:*" },
+          [section]: { "@honua/sdk-client-compat": "workspace:*" },
         }),
         "src/main.ts": MAP_ONLY_SOURCE,
       });
@@ -628,9 +678,9 @@ describe("JS migration pipeline", () => {
     ["optionalDependencies", "0.1.15"],
   ])("reports a held runtime pair for a custom SDK in %s at %s", (section, sdk) => {
     const manifest = {
-      dependencies: { "@honua/sdk-esri-compat": "0.1.15" },
+      dependencies: { "@honua/sdk-client-compat": "0.1.15" },
       ...(section === "dependencies"
-        ? { dependencies: { "@honua/sdk-esri-compat": "0.1.15", "@honua/sdk": sdk } }
+        ? { dependencies: { "@honua/sdk-client-compat": "0.1.15", "@honua/sdk": sdk } }
         : { [section]: { "@honua/sdk": sdk } }),
     };
     const app = writeApp({ "package.json": JSON.stringify(manifest), "src/main.ts": MAP_ONLY_SOURCE });
@@ -638,14 +688,14 @@ describe("JS migration pipeline", () => {
     const plan = planJsMigration({ appRoot: app });
     expect(readTree(app)).toEqual(before);
     expect(
-      plan.dependencyChanges.some((change) => ["@honua/sdk", "@honua/sdk-esri-compat"].includes(change.name)),
+      plan.dependencyChanges.some((change) => ["@honua/sdk", "@honua/sdk-client-compat"].includes(change.name)),
     ).toBe(false);
     expect(plan.holds.some((hold) => hold.message.includes(`${section}: @honua/sdk ${sdk}`))).toBe(true);
     const report = applyJsMigration({ appRoot: app, approvedDigest: plan.planDigest });
     const after = JSON.parse(readTree(app)["package.json"]);
-    expect(after.dependencies["@honua/sdk-esri-compat"]).toBe("0.1.15");
+    expect(after.dependencies["@honua/sdk-client-compat"]).toBe("0.1.15");
     expect(after[section]["@honua/sdk"]).toBe(sdk);
-    expect(report.residualWork.some((item) => item.source === "hold" && item.action.includes("0.2.3"))).toBe(true);
+    expect(report.residualWork.some((item) => item.source === "hold" && item.action.includes("0.3.1"))).toBe(true);
     expect(report.verdict).toBe("unvalidated");
   });
 
@@ -724,10 +774,12 @@ describe("JS migration pipeline", () => {
     expect(plan.mode).toBe("assisted-conversion");
     expect(plan.sourceChanges.map((change) => change.file)).toEqual(["src/main.ts"]);
     expect(summarizeChanges(plan.dependencyChanges)).toEqual([
-      ...COMPAT_ADDITIONS,
+      ...COMPAT_ADDITIONS.slice(0, 2),
+      ["add", "dependencies", "@honua/app-platform", COMPAT_DEPENDENCY_RANGE, false],
+      ...COMPAT_ADDITIONS.slice(2),
       ["keep", "dependencies", "@arcgis/core", "^5.0.19", false],
     ]);
-    expect(plan.dependencyChanges[6].reason).toBe(
+    expect(plan.dependencyChanges[7].reason).toBe(
       "Assisted conversion: src/selection.ts still needs the ArcGIS JS runtime.",
     );
 
@@ -822,7 +874,7 @@ describe("JS migration pipeline", () => {
         stage: "dependencies",
         message: "There is no package.json at the application root, so no dependency changes were planned.",
         action:
-          "Declare @honua/sdk, @honua/sdk-esri-compat, @bufbuild/protobuf, @connectrpc/connect, @connectrpc/connect-web, maplibre-gl in the manifest that builds this app.",
+          "Declare @honua/sdk, @honua/sdk-client-compat, @bufbuild/protobuf, @connectrpc/connect, @connectrpc/connect-web, maplibre-gl in the manifest that builds this app.",
       },
     ]);
 

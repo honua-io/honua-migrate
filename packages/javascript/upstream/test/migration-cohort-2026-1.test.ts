@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { runEsriCompatCodemod } from "../src/migration/codemod.js";
+import { runClientMigrationCodemod } from "../src/migration/codemod.js";
 import { buildJsMigrationReport } from "../src/migration/report.js";
 import { findArcGisModuleSites, scanArcGisUsage } from "../src/migration/scanner.js";
 
@@ -112,10 +112,10 @@ function migrateCopy(fixtureRoot: string, write: boolean) {
   tempDirs.push(path.dirname(workingCopy));
   fs.cpSync(fixtureRoot, workingCopy, { recursive: true });
   const scanReport = scanArcGisUsage(workingCopy);
-  const codemodResult = runEsriCompatCodemod({
+  const codemodResult = runClientMigrationCodemod({
     rootDir: workingCopy,
     write,
-    compatImportPath: "@honua/sdk-esri-compat",
+    compatImportPath: "@honua/sdk-client-compat",
     target: cohort.codemodTarget,
   });
   const report = buildJsMigrationReport(workingCopy, codemodResult, scanReport);

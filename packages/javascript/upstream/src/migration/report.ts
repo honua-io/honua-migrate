@@ -1,11 +1,11 @@
 import path from "node:path";
 
 import {
+  type ClientMigrationCodemodResult,
   type CodemodConstructorKind,
   type CodemodFileError,
   type CodemodFileResult,
   codemodDropsModulePath,
-  type EsriCompatCodemodResult,
   isKindSupportedForTarget,
   isSupportedArcGisBarrelModulePath,
   type MigrationTodo,
@@ -54,7 +54,7 @@ export interface JsMigrationReport {
   codemodTarget: "honua-compat" | "esri-leaflet" | "honua-maplibre";
   scanSummary: string;
   scanReport: ArcGisScanReport;
-  codemodResult: EsriCompatCodemodResult;
+  codemodResult: ClientMigrationCodemodResult;
   manualRewriteMetric: ManualRewriteMetric;
   manualInterventionMetric: ManualInterventionMetric;
   readiness: MigrationReadiness;
@@ -216,7 +216,7 @@ const BLOCKING_FLAGS = new Set(["scene-3d-detected", "advanced-widget-or-network
 
 export function buildJsMigrationReport(
   rootDir: string,
-  codemodResult: EsriCompatCodemodResult,
+  codemodResult: ClientMigrationCodemodResult,
   scanReport?: ArcGisScanReport,
 ): JsMigrationReport {
   const resolvedScan = scanReport ?? scanArcGisUsage(rootDir);
@@ -441,7 +441,7 @@ function summarizeUnhandledModules(
  */
 function resolveImportHitDispositions(
   scanReport: ArcGisScanReport,
-  codemodResult: EsriCompatCodemodResult,
+  codemodResult: ClientMigrationCodemodResult,
 ): ImportHitDispositions {
   const inScope = scanReport.imports.filter((hit) => isImportHitHandledByCodemod(hit, codemodResult));
   const inScopeSet = new Set(inScope);
@@ -546,7 +546,7 @@ function importSiteKey(hit: ArcGisImportHit): string {
 
 function isImportHitHandledByCodemod(
   hit: ArcGisScanReport["imports"][number],
-  codemodResult: EsriCompatCodemodResult,
+  codemodResult: ClientMigrationCodemodResult,
 ): boolean {
   const usageStyle = classifyUsageStyle(hit.importClause);
   if (usageStyle === "amd-require") {
@@ -586,7 +586,7 @@ const HONUA_WIDGET_DISPOSITIONS: ReadonlySet<WidgetDispositionKind> = new Set(["
 
 function buildUsageInventory(
   scanReport: ArcGisScanReport,
-  codemodResult: EsriCompatCodemodResult,
+  codemodResult: ClientMigrationCodemodResult,
   handledImportHits: ReadonlySet<ArcGisImportHit>,
 ): ArcGisUsageInventory {
   const moduleSitesByStyle: Record<ArcGisUsageStyle, number> = {
@@ -760,7 +760,7 @@ function classifyUsageStyle(importClause: string): ArcGisUsageStyle {
 }
 
 function buildMigrationGates(
-  codemodResult: EsriCompatCodemodResult,
+  codemodResult: ClientMigrationCodemodResult,
   scanReport: ArcGisScanReport,
   unhandledModules: readonly ArcGisModuleSummary[],
 ): MigrationGateResult[] {
@@ -823,7 +823,7 @@ const NO_USAGE_MODE_DETAIL = "Not available: the scan discovered no ArcGIS usage
 
 function buildConversionPlan(
   scanReport: ArcGisScanReport,
-  codemodResult: EsriCompatCodemodResult,
+  codemodResult: ClientMigrationCodemodResult,
   importHits: ImportHitDispositions,
   inventory: ArcGisUsageInventory,
   readiness: MigrationReadiness,
@@ -942,7 +942,7 @@ interface FileMigrationAccumulator {
 
 function buildFileMigrations(
   scanReport: ArcGisScanReport,
-  codemodResult: EsriCompatCodemodResult,
+  codemodResult: ClientMigrationCodemodResult,
   importHits: ImportHitDispositions,
 ): JsFileMigration[] {
   const rootDir = path.resolve(codemodResult.rootDir);
@@ -1054,7 +1054,7 @@ function describeHeldFile(error: CodemodFileError, moduleSites: number): JsFileD
 function describeUnhandledModuleSite(
   hit: ArcGisImportHit,
   inScope: boolean,
-  target: EsriCompatCodemodResult["target"],
+  target: ClientMigrationCodemodResult["target"],
 ): JsFileDiagnostic {
   const modulePath = hit.modulePath;
   const usageStyle = classifyUsageStyle(hit.importClause);
@@ -1108,7 +1108,7 @@ function describeUnhandledModuleSite(
       code: "map-component-not-rewritten",
       modulePath,
       message: `${modulePath} still loads the ArcGIS Maps SDK from the CDN.`,
-      action: "Remove the CDN script after every ArcGIS load has been rewritten onto @honua/sdk-esri-compat.",
+      action: "Remove the CDN script after every ArcGIS load has been rewritten onto @honua/sdk-client-compat.",
     };
   }
 

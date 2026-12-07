@@ -1087,6 +1087,12 @@
           ],
           "description": "Coarse migration bucket for serviceType. Non-feature/map services (image, geocode, geoprocessing, scene, stream, network-analysis, vector-tile, ...) are classified explicitly; unrecognized raw types map to \"other\" rather than being dropped."
         },
+        "capabilities": {
+          "type": "array",
+          "description": "Capability tokens advertised on the deep-probed service body (for example Query, Editing, Sync, Image). Omitted when the service was not deep-probed or advertises none. Sorted, de-duplicated.",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
         "ogcCapabilities": {
           "type": "array",
           "description": "OGC interfaces advertised on the service via its supportedExtensions (WMS/WFS/WCS). Omitted when the service advertises none. Deterministic, sorted, de-duplicated.",

@@ -10,7 +10,7 @@ import { type ArcGisImportHit, canonicalArcGisModulePath, findArcGisModuleSites 
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".html", ".htm"]);
 const HTML_EXTENSIONS = new Set([".html", ".htm"]);
 const SKIP_DIRS = new Set(["node_modules", "dist", ".git"]);
-const DEFAULT_COMPAT_IMPORT_PATH = "@honua/sdk-esri-compat";
+const DEFAULT_COMPAT_IMPORT_PATH = "@honua/sdk-client-compat";
 const ESRI_LEAFLET_IMPORT_PATH = "esri-leaflet";
 const ESRI_LEAFLET_NAMESPACE = "HonuaEsriLeaflet";
 const HONUA_MAP_IMPORT_PATH = "@honua/sdk-js/map";
@@ -18,8 +18,11 @@ const MAPLIBRE_IMPORT_PATH = "maplibre-gl";
 const MAPLIBRE_NAMESPACE = "maplibregl";
 const TODO_MARKER = "TODO(honua-migrate)";
 /** Exact compat tarball that contains every member this codemod emits.
- *  Previously generated 0.1 pins do not select the SDK 0.2 runtime. */
-export const COMPAT_DEPENDENCY_RANGE = "0.2.3";
+ *  Previously generated pins do not select the SDK 0.3 runtime. */
+export const COMPAT_DEPENDENCY_RANGE = "0.3.1";
+/** Package and module the emitted `registerHonuaWidgetKit` call loads the web-component kit from. */
+export const WIDGET_KIT_PACKAGE = "@honua/app-platform";
+export const WIDGET_KIT_MODULE = "@honua/app-platform/web-components";
 export const STALE_COMPAT_DEPENDENCY_RANGES = new Set([
   "^0.1.2-beta.0",
   "^0.1.9-beta.0",
@@ -835,7 +838,7 @@ export interface CodemodFileResult {
   manualTodos: MigrationTodo[];
 }
 
-export interface EsriCompatCodemodResult {
+export interface ClientMigrationCodemodResult {
   rootDir: string;
   target: CodemodTarget;
   filesScanned: number;
@@ -858,7 +861,7 @@ export interface EsriCompatCodemodResult {
   emittedWidgetKitRegistration?: boolean;
 }
 
-export interface EsriCompatCodemodOptions {
+export interface ClientMigrationCodemodOptions {
   rootDir: string;
   write?: boolean;
   compatImportPath?: string;
@@ -872,7 +875,7 @@ export interface CodemodFileError {
   message: string;
 }
 
-export function runEsriCompatCodemod(options: EsriCompatCodemodOptions): EsriCompatCodemodResult {
+export function runClientMigrationCodemod(options: ClientMigrationCodemodOptions): ClientMigrationCodemodResult {
   const rootDir = path.resolve(options.rootDir);
   const files = collectSourceFiles(rootDir);
   const sourceFilesSet = new Set(files.map((file) => path.resolve(file)));
@@ -1075,7 +1078,7 @@ function installWidgetKitRegistration(source: string, compatImportPath: string):
   if (source.includes("registerHonuaWidgetKit(") || !emitsHostedWidget(source)) {
     return source;
   }
-  const call = 'registerHonuaWidgetKit(() => import("@honua/sdk-js/web-components"));';
+  const call = `registerHonuaWidgetKit(() => import("${WIDGET_KIT_MODULE}"));`;
   const doubleQuoted = JSON.stringify(compatImportPath);
   const singleQuoted = `'${compatImportPath.replaceAll("'", "\\'")}'`;
   const pattern = new RegExp(
@@ -1311,11 +1314,11 @@ function codemodHtmlFile(
     addedCompatImport = addedCompatImport || shell.addedCompatImport;
   }
 
-  if (nextSource.includes("@honua/sdk-esri-compat")) {
+  if (nextSource.includes("@honua/sdk-client-compat")) {
     nextSource = nextSource.replace(
       /<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi,
       (full, attrs: string, body: string) => {
-        if (!body.includes("@honua/sdk-esri-compat") || /\btype\s*=/i.test(attrs)) {
+        if (!body.includes("@honua/sdk-client-compat") || /\btype\s*=/i.test(attrs)) {
           return full;
         }
         if (/\b(?:require|define)\s*\(/.test(body)) {
