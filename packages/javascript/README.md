@@ -157,9 +157,9 @@ and `Locate` moves to `LocateCompat`. Any other `init` call stays, and so does
 the value it watches. A `Graphic` that receives a symbol still imported from
 `@arcgis/core` stays `new Graphic`.
 
-A rewritten file declares `@honua/sdk-client-compat` at exact `0.3.1`.
+A rewritten file declares `@honua/sdk-client-compat` at exact `0.5.2`.
 That tarball contains the members the codemod emits, including `LocatorCompat`.
-`^0.1.2-beta.0`, `^0.1.9-beta.0`, and the previously emitted `0.1.11-beta.0`, `0.1.15`, and its compatible `^0.1.15` range do not select it. A later codemod run, and
+`^0.1.2-beta.0`, `^0.1.9-beta.0`, and the previously emitted `0.1.11-beta.0`, `0.1.15`, `^0.1.15`, `0.3.1`, and `^0.3.1` ranges do not select it. A later codemod run, and
 the reviewed `migrate` plan, replace those stale ranges on
 `@honua/sdk-client-compat` and leave any other pin alone. A custom compat import
 path is not given this version.
