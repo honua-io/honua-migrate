@@ -1,5 +1,51 @@
 # Changelog
 
+## [0.11.0](https://github.com/honua-io/honua-migrate/compare/honua-migrate-v0.10.1...honua-migrate-v0.11.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **javascript:** the codemod entry point, result and options types are renamed with no aliases, and migrated apps depend on @honua/sdk-client-compat instead of the deprecated compat package.
+
+### Features
+
+* **geoserver:** emit durable MigrationRun and portable reconciliation snapshots ([#274](https://github.com/honua-io/honua-migrate/issues/274)) ([6c5f0e3](https://github.com/honua-io/honua-migrate/commit/6c5f0e3751406860b1dc514005ae1ee1e6c345e5))
+
+
+### Bug Fixes
+
+* **deps:** bump actions/setup-node from 7.1.0 to 7.2.0 in the github-actions group ([#294](https://github.com/honua-io/honua-migrate/issues/294)) ([216fed8](https://github.com/honua-io/honua-migrate/commit/216fed82456c9000a775f42fca2dcb15f2e6a551))
+* **deps:** bump filelock from 4.2.12 to 4.3.0 in /requirements ([#296](https://github.com/honua-io/honua-migrate/issues/296)) ([dce7ed6](https://github.com/honua-io/honua-migrate/commit/dce7ed64ef9de363c4cec9f8d9c8eb994fbe3df0))
+* **deps:** bump honua-io/.github/.github/workflows/repo-hygiene.yml from a1e43b6e72c716f33a61aeaf6674fd9cac09d17c to fe9517f40a39eaea9caee394ba867522d9ef0d7f ([#268](https://github.com/honua-io/honua-migrate/issues/268)) ([7f30d67](https://github.com/honua-io/honua-migrate/commit/7f30d67369e2a660aacc94c8f1141b98dec1060a))
+* **deps:** bump honua-io/.github/.github/workflows/repo-hygiene.yml from ad47af2702c4064695f6a1fd35aac5298b5b65fa to 3818ed9f9287df73993caac150ea1bcf5259ad95 ([#289](https://github.com/honua-io/honua-migrate/issues/289)) ([abdfa64](https://github.com/honua-io/honua-migrate/commit/abdfa6405cc828892dcccaf8bf487afae23f3a6f))
+* **deps:** bump honua-io/.github/.github/workflows/repo-hygiene.yml from f4bdc749161f1a037a0a9c55b6995aa5295ba2c7 to a1e43b6e72c716f33a61aeaf6674fd9cac09d17c ([#258](https://github.com/honua-io/honua-migrate/issues/258)) ([e3c3125](https://github.com/honua-io/honua-migrate/commit/e3c31251c24497845ee76c82016c9ad799f5806f))
+* **deps:** bump honua-io/.github/.github/workflows/repo-hygiene.yml from fe9517f40a39eaea9caee394ba867522d9ef0d7f to ac1810ad6ef51b72204898a44c0cbeee90e57914 ([#281](https://github.com/honua-io/honua-migrate/issues/281)) ([ac5dab1](https://github.com/honua-io/honua-migrate/commit/ac5dab1e43b3ba682647e1f5951fb703ac904e2a))
+* **deps:** bump ruff from 0.17.5 to 0.17.6 in the pip group ([#284](https://github.com/honua-io/honua-migrate/issues/284)) ([29e4a29](https://github.com/honua-io/honua-migrate/commit/29e4a29a1c88c154dbb81fdc28a5cb008b9b474c))
+* **deps:** bump the pip group across 1 directory with 3 updates ([#291](https://github.com/honua-io/honua-migrate/issues/291)) ([ae90bd2](https://github.com/honua-io/honua-migrate/commit/ae90bd2c75dbbb5b0601f7d7280c824dea318647))
+* **deps:** bump the pip group with 2 updates ([#269](https://github.com/honua-io/honua-migrate/issues/269)) ([910bcf9](https://github.com/honua-io/honua-migrate/commit/910bcf9d62f16c9d331d11005986efb555d02c69))
+* **deps:** bump the pip group with 3 updates ([#259](https://github.com/honua-io/honua-migrate/issues/259)) ([53c1132](https://github.com/honua-io/honua-migrate/commit/53c113276c1e6bf7242ae46451aa175582826387))
+* **deps:** bump typer from 0.29.1 to 0.29.2 in the pip group ([#279](https://github.com/honua-io/honua-migrate/issues/279)) ([f52f9a4](https://github.com/honua-io/honua-migrate/commit/f52f9a4f0ff902939d89e823d1af91eb2c6e7edd))
+* honest outcomes for verdict, imports, apply and the JS widget kit ([#304](https://github.com/honua-io/honua-migrate/issues/304)) ([a399c17](https://github.com/honua-io/honua-migrate/commit/a399c17f5f1759f051656ae7718d9d9140ab7f40)), closes [#298](https://github.com/honua-io/honua-migrate/issues/298)
+* **security:** scope scan and migration credentials to safe transports ([7cde7e4](https://github.com/honua-io/honua-migrate/commit/7cde7e45dd87c08cf9be3090b7999695506011f5))
+* **security:** scope scan and migration credentials to safe transports ([aa74458](https://github.com/honua-io/honua-migrate/commit/aa744586543aa65268d262c94a743bfaee7f7873)), closes [#266](https://github.com/honua-io/honua-migrate/issues/266)
+
+
+### Dependencies
+
+* update hash-locked release tools for Dependabot advisories ([#273](https://github.com/honua-io/honua-migrate/issues/273)) ([70a7f55](https://github.com/honua-io/honua-migrate/commit/70a7f552aca5f3350db6eca794ce8502dac609cd))
+
+
+### Documentation
+
+* clarify outside contribution policy ([#265](https://github.com/honua-io/honua-migrate/issues/265)) ([4da5eda](https://github.com/honua-io/honua-migrate/commit/4da5eda963efb8aa49df4cfe7537c1c3ccc2cf38))
+* fix broken README anchors, stale version text and licence quote ([#263](https://github.com/honua-io/honua-migrate/issues/263)) ([157e592](https://github.com/honua-io/honua-migrate/commit/157e59294441de1c256a00a0dbbeea2b7b00a73f))
+* fix RBAC scan roadmap note, JS fixture path, and [#2893](https://github.com/honua-io/honua-migrate/issues/2893) crosswalk wording ([#282](https://github.com/honua-io/honua-migrate/issues/282)) ([2c9e67e](https://github.com/honua-io/honua-migrate/commit/2c9e67eb9c5f69d46f352db9e722eb571b90a2af))
+
+
+### Code Refactoring
+
+* **javascript:** move the codemod to @honua/sdk-client-compat ([#295](https://github.com/honua-io/honua-migrate/issues/295)) ([0965563](https://github.com/honua-io/honua-migrate/commit/096556396d384ef0fea4405765bd402bf4959251))
+
 ## [0.10.1](https://github.com/honua-io/honua-migrate/compare/honua-migrate-v0.10.0...honua-migrate-v0.10.1) (2026-11-10)
 
 
