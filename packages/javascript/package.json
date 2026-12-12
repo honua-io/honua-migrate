@@ -45,12 +45,12 @@
     "node": ">=22.12.0"
   },
   "dependencies": {
-    "@honua/sdk": "^0.5.2",
-    "@honua/sdk-client-compat": "^0.5.2",
+    "@honua/sdk": "^0.7.0",
+    "@honua/sdk-client-compat": "^0.7.0",
     "typescript": "^5.9.2"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@bufbuild/protobuf": "^2.15.0",
     "@connectrpc/connect": "^2.2.0",
     "@connectrpc/connect-web": "^2.2.0",
