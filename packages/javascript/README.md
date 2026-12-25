@@ -264,7 +264,7 @@ service cannot return a second page, the message names the largest
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Every check passed. Two layers without geometry can pass. |
-| 2 | A check found a difference. |
+| 2 | A check failed, including target features without a valid geometry. |
 | 1 | There is no result, because the command could not run or a service gave an error or answers that contradict each other: a count that does not agree with the features or with `exceededTransferLimit`, a repeated feature or page, or a sample that stays short. The message names the reason. |
 
 A layer that is edited during the comparison can also end with exit code 1; run

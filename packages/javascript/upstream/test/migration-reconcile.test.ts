@@ -475,7 +475,7 @@ describe("credentials for each side", () => {
     await expect(
       runLayerReconciliation({ ...options, targetBaseUrl: "http://target.example", fetchFn }),
     ).rejects.toThrow("target: a credential is sent only over HTTPS or to a loopback address");
-    expect(requested.filter((url) => url.startsWith("http://target.example"))).toEqual([]);
+    expect(requested).toEqual([]);
 
     const local = await runLayerReconciliation({ ...options, targetBaseUrl: "http://127.0.0.1:8080", fetchFn });
     expect(local.passed).toBe(true);
