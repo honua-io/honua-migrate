@@ -357,6 +357,37 @@ describe("migration demo helpers", () => {
     expect(report.migration.codemodResult.metrics.manualCallSites).toBe(0);
     expect(fs.existsSync(path.join(report.workingAppDir, "src", "main.ts"))).toBe(true);
   });
+
+  it("refuses to send a reconciliation credential over plain HTTP before it imports", async () => {
+    const requested: string[] = [];
+    const root = makeTempDir();
+    const demo = runMigrationDemo({
+      fixtureName: "esri-demo-feature-table-relates-app",
+      fixturesRoot: fixtureRoot(),
+      outputDir: path.join(root, "output"),
+      importOptions: {
+        adminBaseUrl: "http://target.example",
+        sourceServiceUrl: "https://source.example/rest/services/parcels/FeatureServer",
+        layerId: 0,
+        tableName: "parcels",
+        fetchFn: async (input) => {
+          requested.push(String(input));
+          return new Response("{}", { status: 500 });
+        },
+      },
+      reconciliationOptions: {
+        sourceBaseUrl: "https://source.example",
+        sourceServiceId: "parcels",
+        targetBaseUrl: "http://target.example",
+        targetServiceId: "parcels",
+        layerId: 0,
+        targetApiKey: "target-secret",
+      },
+    });
+    await expect(demo).rejects.toThrow("target: a credential is sent only over HTTPS or to a loopback address");
+    expect(requested).toEqual([]);
+    expect(fs.existsSync(path.join(root, "output"))).toBe(false);
+  });
 });
 
 /**

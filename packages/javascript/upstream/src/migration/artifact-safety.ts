@@ -20,6 +20,40 @@ export function sanitizeArtifactValue<T>(value: T): T {
   return value;
 }
 
+/** Finds each secret in a text, plain or percent-encoded, also where two of them overlap. */
+export function createSecretRedactor(secrets: readonly string[]): (text: string) => string {
+  const alternatives = secrets
+    .map((secret) => secret.trim())
+    .filter((secret) => secret !== "")
+    .sort((left, right) => right.length - left.length)
+    .map(secretPattern);
+  if (alternatives.length === 0) {
+    return (text) => text;
+  }
+
+  // The lookahead reports a match at every position, so that overlapping matches become one span.
+  const pattern = new RegExp(`(?=(${alternatives.join("|")}))`, "giu");
+  return (text) => {
+    let redacted = "";
+    let spanEnd = -1;
+    for (const { index, 1: secret } of text.matchAll(pattern)) {
+      if (index > spanEnd) {
+        redacted += text.slice(Math.max(spanEnd, 0), index) + REDACTED_SECRET;
+      }
+      spanEnd = Math.max(spanEnd, index + secret.length);
+    }
+    return redacted + text.slice(Math.max(spanEnd, 0));
+  };
+}
+
+function secretPattern(secret: string): string {
+  return Array.from(secret, (character) => {
+    const literal = character.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+    const encoded = Array.from(Buffer.from(character), (byte) => `%(?:25)*${Buffer.of(byte).toString("hex")}`);
+    return `(?:${literal}|${encoded.join("")})`;
+  }).join("");
+}
+
 export function stringifyArtifact(value: unknown): string {
   return `${JSON.stringify(sanitizeArtifactValue(value), null, 2)}\n`;
 }

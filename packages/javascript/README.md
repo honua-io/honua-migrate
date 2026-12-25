@@ -236,6 +236,46 @@ request outside the page's origin.
 denominator is zero, and `widgets --gate` fails when no widget usage sites
 exist, where `summary.automatedPct` is `null`.
 
+## Checking a migrated layer
+
+`honua-js-migrate reconcile` compares the feature count, geometry type,
+geometries and attribute names of one layer in the source service and in Honua.
+It only reads from the services.
+
+```sh
+export SOURCE_TOKEN="..." HONUA_API_KEY="..."
+npx honua-js-migrate reconcile \
+  --source-base-url https://gis.example.com/server --source-service-id Parcels \
+  --target-base-url https://honua.example.com --target-service-id parcels \
+  --layer-id 0 --source-token-env SOURCE_TOKEN --target-api-key-env HONUA_API_KEY
+```
+
+Leave out the two `-env` options when a service allows anonymous reads. Each
+takes the name of an environment variable, never the credential. The credential
+goes in a request header to its own side only, over HTTPS or to a loopback
+address. The output and the report show `[REDACTED]` where a service repeats
+it. A base URL or service ID that contains the credential is refused.
+
+The geometry and attribute checks read a sample of up to 100 features
+(`--sample-size`), in pages when the service limits its page size. If the
+service cannot return a second page, the message names the largest
+`--sample-size` that fits in one page.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every check passed. Two layers without geometry can pass. |
+| 2 | A check failed, including target features without a valid geometry. |
+| 1 | There is no result, because the command could not run or a service gave an error or answers that contradict each other: a count that does not agree with the features or with `exceededTransferLimit`, a repeated feature or page, or a sample that stays short. The message names the reason. |
+
+A layer that is edited during the comparison can also end with exit code 1; run
+the command again.
+
+`--report FILE` writes the result as JSON, and only for exit codes 0 and 2. The
+command checks first that it can write the file. With `--force` it removes the
+report of an earlier run before it does anything else, so that a run without a
+result leaves no old one. `--force` never replaces a file that is not a
+`reconcile` report. `demo` treats its own `--report` file in the same way.
+
 ## ArcGIS widget deprecation claims
 
 `honua-js-migrate widgets ./src` inventories classic widget usage against the

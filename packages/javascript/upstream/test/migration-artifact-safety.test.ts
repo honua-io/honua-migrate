@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeArtifactValue, stringifyArtifact } from "../src/migration/artifact-safety.js";
+import { createSecretRedactor, sanitizeArtifactValue, stringifyArtifact } from "../src/migration/artifact-safety.js";
 
 describe("migration artifact safety", () => {
   it("removes credentials, every URL query string, and fragments from persisted values", () => {
@@ -31,5 +31,16 @@ describe("migration artifact safety", () => {
       headers: ["Authorization: [REDACTED]"],
       nested: { note: "uses Bearer [REDACTED]; for authentication" },
     });
+  });
+
+  it.each([
+    [["abc", "abcdef"], "x abcdef y", "x [REDACTED] y"],
+    [["abcd", "cdef"], "x abcdef y", "x [REDACTED] y"],
+    [["aba"], "x ababa y", "x [REDACTED] y"],
+    [["a/b"], "a/b A%2fb a%2Fb a%252Fb", "[REDACTED] [REDACTED] [REDACTED] [REDACTED]"],
+    [["a.b"], "a.b axb", "[REDACTED] axb"],
+    [["", " "], "a b", "a b"],
+  ])("redacts the secrets %j from %j", (secrets, text, expected) => {
+    expect(createSecretRedactor(secrets)(text)).toBe(expected);
   });
 });
