@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.5.0-beta.0](https://github.com/honua-io/honua-migrate/compare/javascript-v0.4.0-beta.0...javascript-v0.5.0-beta.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **javascript:** the codemod entry point, result and options types are renamed with no aliases, and migrated apps depend on @honua/sdk-client-compat instead of the deprecated compat package.
+
+### Bug Fixes
+
+* **deps:** bump the javascript group across 1 directory with 10 updates ([#297](https://github.com/honua-io/honua-migrate/issues/297)) ([b6eac38](https://github.com/honua-io/honua-migrate/commit/b6eac38eef31f79dcc3d2d4339f9b27f3877576f))
+* honest outcomes for verdict, imports, apply and the JS widget kit ([#304](https://github.com/honua-io/honua-migrate/issues/304)) ([a399c17](https://github.com/honua-io/honua-migrate/commit/a399c17f5f1759f051656ae7718d9d9140ab7f40)), closes [#298](https://github.com/honua-io/honua-migrate/issues/298)
+* **js-migration:** fail reconcile when a service does not answer for its layer ([7fa7472](https://github.com/honua-io/honua-migrate/commit/7fa74724c4d9d5e85c0036900a1a940fde458c1a))
+* **js-migration:** fail reconcile when a service does not answer for its layer ([#311](https://github.com/honua-io/honua-migrate/issues/311)) ([85aa0c5](https://github.com/honua-io/honua-migrate/commit/85aa0c5795af193bede58688bb9cfec44a3d55e6))
+
+
+### Code Refactoring
+
+* **javascript:** move the codemod to @honua/sdk-client-compat ([#295](https://github.com/honua-io/honua-migrate/issues/295)) ([0965563](https://github.com/honua-io/honua-migrate/commit/096556396d384ef0fea4405765bd402bf4959251))
+
 ## [0.4.0-beta.0](https://github.com/honua-io/honua-migrate/compare/javascript-v0.3.0-beta.0...javascript-v0.4.0-beta.0) (2026-11-10)
 
 
