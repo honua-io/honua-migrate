@@ -4,6 +4,7 @@ import path from "node:path";
 import { type CodemodTarget, runClientMigrationCodemod } from "./codemod.js";
 import { trimTrailingSlashes } from "./path-utils.js";
 import {
+  assertPrivateCredentials,
   type LayerReconciliationOptions,
   type LayerReconciliationReport,
   runLayerReconciliation,
@@ -96,6 +97,7 @@ export interface MigrationDemoReport {
 
 export async function runMigrationDemo(options: MigrationDemoOptions): Promise<MigrationDemoReport> {
   const startedAtMs = Date.now();
+  assertPrivateCredentials(options.skipReconciliation ? undefined : options.reconciliationOptions);
   const codemodTarget = options.codemodTarget ?? "honua-compat";
   const fixtureRootDir = path.resolve(options.fixturesRoot);
   const fixtureDir = path.join(fixtureRootDir, options.fixtureName);

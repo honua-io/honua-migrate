@@ -1,4 +1,6 @@
-import { encodeServiceIdPath, trimTrailingSlashes } from "./path-utils.js";
+import { createSecretRedactor } from "./artifact-safety.js";
+import { type LayerFeature, type LayerObservation, type LayerSide, observeLayer } from "./layer-observation.js";
+import { trimTrailingSlashes } from "./path-utils.js";
 
 export interface LayerReconciliationOptions {
   sourceBaseUrl: string;
@@ -7,11 +9,13 @@ export interface LayerReconciliationOptions {
   targetServiceId: string;
   layerId: number;
   sampleSize?: number;
+  sourceToken?: string;
+  targetApiKey?: string;
   fetchFn?: typeof fetch;
 }
 
 export interface ReconciliationCheckResult {
-  check: "feature-count" | "geometry-validity" | "attribute-keys";
+  check: "feature-count" | "geometry-type" | "geometry-validity" | "attribute-keys";
   passed: boolean;
   detail: string;
 }
@@ -26,6 +30,8 @@ export interface LayerReconciliationReport {
   sourceFeatureCount: number;
   targetFeatureCount: number;
   countDelta: number;
+  sourceGeometryType: string | null;
+  targetGeometryType: string | null;
   sourceGeometryValidityRatio: number;
   targetGeometryValidityRatio: number;
   sourceAttributeKeys: string[];
@@ -36,59 +42,44 @@ export interface LayerReconciliationReport {
   passed: boolean;
 }
 
-interface QueryFeaturesResponse {
-  features?: unknown[];
-  count?: number;
-}
-
 const DEFAULT_SAMPLE_SIZE = 100;
 
 export async function runLayerReconciliation(options: LayerReconciliationOptions): Promise<LayerReconciliationReport> {
+  assertPrivateCredentials(options);
   const fetchFn = options.fetchFn ?? fetch.bind(globalThis);
   const sampleSize =
     typeof options.sampleSize === "number" && Number.isFinite(options.sampleSize)
       ? Math.max(1, Math.trunc(options.sampleSize))
       : DEFAULT_SAMPLE_SIZE;
+  const redact = createSecretRedactor(credentialsOf(options));
 
-  const [sourceCount, targetCount, sourceSample, targetSample] = await Promise.all([
-    queryFeatureCount(fetchFn, options.sourceBaseUrl, options.sourceServiceId, options.layerId),
-    queryFeatureCount(fetchFn, options.targetBaseUrl, options.targetServiceId, options.layerId),
-    queryFeatureSample(fetchFn, options.sourceBaseUrl, options.sourceServiceId, options.layerId, sampleSize),
-    queryFeatureSample(fetchFn, options.targetBaseUrl, options.targetServiceId, options.layerId, sampleSize),
-  ]);
-
-  const sourceFeatures = sourceSample.features ?? [];
-  const targetFeatures = targetSample.features ?? [];
-
-  const sourceGeometryValidityRatio = computeGeometryValidityRatio(sourceFeatures);
-  const targetGeometryValidityRatio = computeGeometryValidityRatio(targetFeatures);
-  const sourceAttributeKeys = collectAttributeKeys(sourceFeatures);
-  const targetAttributeKeys = collectAttributeKeys(targetFeatures);
-  const missingInTargetAttributeKeys = sourceAttributeKeys.filter((key) => !targetAttributeKeys.includes(key));
-  const extraInTargetAttributeKeys = targetAttributeKeys.filter((key) => !sourceAttributeKeys.includes(key));
-  const countDelta = targetCount - sourceCount;
-
+  const { source, target } = await observeBothSides(fetchFn, layerSides(options), sampleSize, redact);
+  const names = compareAttributeKeys(source.features, target.features, redact);
+  const sourceGeometryType = source.geometryType === undefined ? null : redact(source.geometryType);
+  const targetGeometryType = target.geometryType === undefined ? null : redact(target.geometryType);
+  const targetGeometryValidityRatio = computeGeometryValidityRatio(target);
   const checks: ReconciliationCheckResult[] = [
+    checkFeatureCount(source.count, target.count),
     {
-      check: "feature-count",
-      passed: sourceCount === targetCount,
-      detail:
-        sourceCount === targetCount
-          ? `counts match (${sourceCount})`
-          : `source=${sourceCount}, target=${targetCount}, delta=${countDelta}`,
+      check: "geometry-type",
+      passed: source.geometryType === target.geometryType,
+      detail: `source=${sourceGeometryType ?? "none"}, target=${targetGeometryType ?? "none"}`,
     },
     {
       check: "geometry-validity",
       passed: targetGeometryValidityRatio >= 1,
-      detail: `target valid geometry ratio=${targetGeometryValidityRatio.toFixed(3)}`,
+      detail:
+        target.geometryType === undefined
+          ? "the target layer has no geometry"
+          : `target valid geometry ratio=${targetGeometryValidityRatio.toFixed(3)}`,
     },
     {
       check: "attribute-keys",
-      passed: missingInTargetAttributeKeys.length === 0,
+      passed: names.missingInTargetAttributeKeys.length === 0,
       detail:
-        missingInTargetAttributeKeys.length === 0
+        names.missingInTargetAttributeKeys.length === 0
           ? "target covers source attribute keys"
-          : `missing keys in target: ${missingInTargetAttributeKeys.join(", ")}`,
+          : `missing keys in target: ${names.missingInTargetAttributeKeys.join(", ")}`,
     },
   ];
 
@@ -99,17 +90,43 @@ export async function runLayerReconciliation(options: LayerReconciliationOptions
     targetServiceId: options.targetServiceId,
     layerId: options.layerId,
     sampleSize,
-    sourceFeatureCount: sourceCount,
-    targetFeatureCount: targetCount,
-    countDelta,
-    sourceGeometryValidityRatio,
+    sourceFeatureCount: source.count,
+    targetFeatureCount: target.count,
+    countDelta: target.count - source.count,
+    sourceGeometryType,
+    targetGeometryType,
+    sourceGeometryValidityRatio: computeGeometryValidityRatio(source),
     targetGeometryValidityRatio,
-    sourceAttributeKeys,
-    targetAttributeKeys,
-    missingInTargetAttributeKeys,
-    extraInTargetAttributeKeys,
+    ...names,
     checks,
     passed: checks.every((check) => check.passed),
+  };
+}
+
+function checkFeatureCount(sourceCount: number, targetCount: number): ReconciliationCheckResult {
+  const passed = sourceCount === targetCount;
+  return {
+    check: "feature-count",
+    passed,
+    detail: passed
+      ? `counts match (${sourceCount})`
+      : `source=${sourceCount}, target=${targetCount}, delta=${targetCount - sourceCount}`,
+  };
+}
+
+/** Compares the names as the services sent them, and redacts them only for the report. */
+function compareAttributeKeys(
+  sourceFeatures: readonly LayerFeature[],
+  targetFeatures: readonly LayerFeature[],
+  redact: (text: string) => string,
+) {
+  const source = collectAttributeKeys(sourceFeatures);
+  const target = collectAttributeKeys(targetFeatures);
+  return {
+    sourceAttributeKeys: source.map(redact),
+    targetAttributeKeys: target.map(redact),
+    missingInTargetAttributeKeys: source.filter((key) => !target.includes(key)).map(redact),
+    extraInTargetAttributeKeys: target.filter((key) => !source.includes(key)).map(redact),
   };
 }
 
@@ -126,82 +143,69 @@ export function summarizeLayerReconciliation(report: LayerReconciliationReport):
   ].join(" ");
 }
 
-async function queryFeatureCount(
-  fetchFn: typeof fetch,
-  baseUrl: string,
-  serviceId: string,
-  layerId: number,
-): Promise<number> {
-  const response = await fetchJson(
-    fetchFn,
-    buildQueryUrl(baseUrl, serviceId, layerId, {
-      f: "json",
-      where: "1=1",
-      returnCountOnly: "true",
-    }),
-  );
-
-  if (typeof response.count === "number" && Number.isFinite(response.count)) {
-    return response.count;
+/** Refuses options that would send a credential in the clear or show it as part of a URL or service ID. */
+export function assertPrivateCredentials(options: LayerReconciliationOptions | undefined): void {
+  if (!options) {
+    return;
   }
-
-  return Array.isArray(response.features) ? response.features.length : 0;
+  const redact = createSecretRedactor(credentialsOf(options));
+  for (const [side, { baseUrl, serviceId, credential }] of Object.entries(layerSides(options))) {
+    const { pathname, search, hash, username, password } = new URL(baseUrl);
+    const visible = [pathname + search + hash, username, password, serviceId];
+    if (visible.some((text) => redact(text) !== text)) {
+      throw new Error(`${side}: the base URL or the service ID contains a credential`);
+    }
+    if (credential && !isPrivateTransport(baseUrl)) {
+      throw new Error(`${side}: a credential is sent only over HTTPS or to a loopback address`);
+    }
+  }
 }
 
-async function queryFeatureSample(
-  fetchFn: typeof fetch,
-  baseUrl: string,
-  serviceId: string,
-  layerId: number,
-  sampleSize: number,
-): Promise<QueryFeaturesResponse> {
-  return fetchJson(
-    fetchFn,
-    buildQueryUrl(baseUrl, serviceId, layerId, {
-      f: "json",
-      where: "1=1",
-      outFields: "*",
-      returnGeometry: "true",
-      resultRecordCount: String(sampleSize),
-    }),
-  );
+function credentialsOf({ sourceToken, targetApiKey }: LayerReconciliationOptions): string[] {
+  return [sourceToken, targetApiKey].filter((secret) => secret !== undefined);
 }
 
-async function fetchJson(fetchFn: typeof fetch, url: string): Promise<QueryFeaturesResponse> {
-  const response = await fetchFn(url, {
-    method: "GET",
-    headers: {
-      Accept: "application/json",
-      // Prevent lingering keep-alive sockets from keeping CLI processes alive.
-      Connection: "close",
+function layerSides(options: LayerReconciliationOptions): { source: LayerSide; target: LayerSide } {
+  const { layerId, sourceToken, targetApiKey } = options;
+  return {
+    source: {
+      baseUrl: options.sourceBaseUrl,
+      serviceId: options.sourceServiceId,
+      layerId,
+      credential: sourceToken ? { header: "X-Esri-Authorization", headerValue: `Bearer ${sourceToken}` } : undefined,
     },
-  });
-  const text = await response.text();
-  if (!response.ok) {
-    throw new Error(`Reconciliation query failed (${response.status}).`);
-  }
-
-  if (!text) {
-    return {};
-  }
-
-  try {
-    return JSON.parse(text) as QueryFeaturesResponse;
-  } catch {
-    return {};
-  }
+    target: {
+      baseUrl: options.targetBaseUrl,
+      serviceId: options.targetServiceId,
+      layerId,
+      credential: targetApiKey ? { header: "X-API-Key", headerValue: targetApiKey } : undefined,
+    },
+  };
 }
 
-function buildQueryUrl(baseUrl: string, serviceId: string, layerId: number, params: Record<string, string>): string {
-  const query = new URLSearchParams(params);
-  return (
-    `${normalizeBaseUrl(baseUrl)}/rest/services/${encodeServiceIdPath(serviceId)}` +
-    `/FeatureServer/${layerId}/query?${query.toString()}`
+async function observeBothSides(
+  fetchFn: typeof fetch,
+  sides: { source: LayerSide; target: LayerSide },
+  sampleSize: number,
+  redact: (text: string) => string,
+): Promise<{ source: LayerObservation; target: LayerObservation }> {
+  const [source, target] = await Promise.allSettled([
+    observeLayer({ fetchFn, side: sides.source, redact }, sampleSize),
+    observeLayer({ fetchFn, side: sides.target, redact }, sampleSize),
+  ]);
+  if (source.status === "fulfilled" && target.status === "fulfilled") {
+    return { source: source.value, target: target.value };
+  }
+
+  const failures = Object.entries({ source, target }).flatMap(([side, outcome]) =>
+    outcome.status === "rejected" ? [`${side}: ${(outcome.reason as Error).message}`] : [],
   );
+  throw new Error(failures.join("; "));
 }
 
-function normalizeBaseUrl(baseUrl: string): string {
-  return trimTrailingSlashes(baseUrl);
+function isPrivateTransport(baseUrl: string): boolean {
+  const { protocol, hostname } = new URL(baseUrl);
+  return protocol === "https:" || hostname === "localhost" || hostname === "[::1]" || /^127(\.\d+){3}$/.test(hostname);
 }
 
 function sanitizeUrlForReport(baseUrl: string): string {
@@ -217,26 +221,18 @@ function sanitizeUrlForReport(baseUrl: string): string {
   }
 }
 
-function computeGeometryValidityRatio(features: readonly unknown[]): number {
-  if (features.length === 0) {
+function computeGeometryValidityRatio({ features, geometryType }: LayerObservation): number {
+  if (features.length === 0 || geometryType === undefined) {
     return 1;
   }
-
-  let valid = 0;
-  for (const feature of features) {
-    if (isFeatureGeometryValid(feature)) {
-      valid += 1;
-    }
-  }
-  return valid / features.length;
+  return features.filter(isFeatureGeometryValid).length / features.length;
 }
 
-function isFeatureGeometryValid(feature: unknown): boolean {
-  if (!isObject(feature) || !isObject(feature.geometry)) {
+function isFeatureGeometryValid({ geometry }: LayerFeature): boolean {
+  if (!isObject(geometry)) {
     return false;
   }
 
-  const geometry = feature.geometry as Record<string, unknown>;
   if (typeof geometry.x === "number" && typeof geometry.y === "number") {
     return true;
   }
@@ -253,17 +249,8 @@ function isFeatureGeometryValid(feature: unknown): boolean {
   return false;
 }
 
-function collectAttributeKeys(features: readonly unknown[]): string[] {
-  const keys = new Set<string>();
-  for (const feature of features) {
-    if (!isObject(feature) || !isObject(feature.attributes)) {
-      continue;
-    }
-    for (const key of Object.keys(feature.attributes)) {
-      keys.add(key);
-    }
-  }
-  return Array.from(keys).sort();
+function collectAttributeKeys(features: readonly LayerFeature[]): string[] {
+  return Array.from(new Set(features.flatMap(({ attributes }) => Object.keys(attributes)))).sort();
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

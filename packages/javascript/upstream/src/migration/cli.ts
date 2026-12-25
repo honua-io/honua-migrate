@@ -18,6 +18,7 @@ import {
   runContentReconcile,
   runContentScan,
 } from "./content.js";
+import { type CredentialVariables, isCredentialOption, readCredentials } from "./credential-options.js";
 import { parseGeoservicesServiceUrl, runMigrationDemo } from "./demo.js";
 import { MIGRATION_DEMO_PRIMARY_TARGET } from "./demo-targets.js";
 import { evaluateMigrationGates } from "./gating.js";
@@ -30,13 +31,19 @@ import {
 } from "./output-writer.js";
 import { getJsParityMatrix, summarizeJsParityMatrix } from "./parity-matrix.js";
 import { applyJsMigration, planJsMigration } from "./pipeline.js";
-import { runLayerReconciliation, summarizeLayerReconciliation } from "./reconcile.js";
+import {
+  assertPrivateCredentials,
+  type LayerReconciliationOptions,
+  runLayerReconciliation,
+  summarizeLayerReconciliation,
+} from "./reconcile.js";
 import {
   type ArcGisUsageInventory,
   buildJsMigrationReport,
   type JsMigrationReport,
   type MigrationReadiness,
 } from "./report.js";
+import { claimReportFile, writeReportFile } from "./report-file.js";
 import { getJsRuntimeParityMatrix, summarizeJsRuntimeParity } from "./runtime-matrix.js";
 import { emitEsriSampleCorpusEvidence } from "./sample-corpus-evidence.js";
 import { scanArcGisUsage, summarizeArcGisScan } from "./scanner.js";
@@ -82,6 +89,7 @@ interface ParsedArgs {
   targetServiceId?: string;
   layerId?: number;
   sampleSize?: number;
+  credentialVariables: CredentialVariables;
   fixtureNames?: string[];
   fixtureName?: string;
   fixturesRoot?: string;
@@ -265,8 +273,11 @@ const DEFAULT_REAL_SAMPLE_FIXTURE_NAMES = [
 ] as const;
 const DEFAULT_DEMO_FIXTURE_NAME = MIGRATION_DEMO_PRIMARY_TARGET.fixtureName;
 
-const parsed = parseArgs(process.argv.slice(2));
-if (!parsed) {
+const commandLine = process.argv.slice(2);
+const parsed = parseArgs(commandLine);
+if (!claimReport(commandLine)) {
+  process.exitCode = 1;
+} else if (!parsed) {
   printUsage();
   process.exitCode = 1;
 } else {
@@ -1394,6 +1405,17 @@ function runCodemod(args: ParsedArgs): void {
   }
 }
 
+function claimReport(argv: readonly string[]): boolean {
+  const command = argv[0] ?? "";
+  try {
+    claimReportFile(command, argv);
+    return true;
+  } catch (error) {
+    process.stderr.write(`${command}Error=${error instanceof Error ? error.message : String(error)}\n`);
+    return false;
+  }
+}
+
 async function runReconcile(args: ParsedArgs): Promise<void> {
   const outputPlan = preflightOutputPlan({ files: args.reportPath ? [args.reportPath] : [], force: args.force });
   const reportPath = outputPlan.files[0];
@@ -1418,8 +1440,12 @@ async function runReconcile(args: ParsedArgs): Promise<void> {
     targetServiceId: args.targetServiceId,
     layerId: args.layerId,
     sampleSize: args.sampleSize,
+    ...readCredentials(args.credentialVariables),
   });
 
+  if (reportPath) {
+    writeReportFile(reportPath, report);
+  }
   process.stdout.write(`${summarizeLayerReconciliation(report)}\n`);
   process.stdout.write(
     `checks=${report.checks.map((check) => `${check.check}:${check.passed ? "pass" : "fail"}`).join(",")}\n`,
@@ -1427,7 +1453,6 @@ async function runReconcile(args: ParsedArgs): Promise<void> {
   printArtifact(report);
 
   if (reportPath) {
-    writeOutputFilesAtomically([jsonOutput(reportPath, report)], args.force);
     process.stdout.write(`reportWritten=${reportPath}\n`);
   }
 
@@ -1495,6 +1520,24 @@ async function runDemo(args: ParsedArgs): Promise<void> {
     }
   }
 
+  const reconciliationOptions: LayerReconciliationOptions | undefined =
+    args.skipReconcile ||
+    !sourceBaseUrl ||
+    !sourceServiceId ||
+    !targetBaseUrl ||
+    !targetServiceId ||
+    resolvedLayerId === undefined
+      ? undefined
+      : {
+          sourceBaseUrl,
+          sourceServiceId,
+          targetBaseUrl,
+          targetServiceId,
+          layerId: resolvedLayerId,
+          sampleSize: args.sampleSize,
+          ...readCredentials(args.credentialVariables),
+        };
+  assertPrivateCredentials(reconciliationOptions);
   let stagedWorkingAppDir: string | undefined;
   let report: Awaited<ReturnType<typeof runMigrationDemo>>;
   try {
@@ -1529,22 +1572,7 @@ async function runDemo(args: ParsedArgs): Promise<void> {
                   : undefined,
               autoPublish: true,
             },
-      reconciliationOptions:
-        args.skipReconcile ||
-        !sourceBaseUrl ||
-        !sourceServiceId ||
-        !targetBaseUrl ||
-        !targetServiceId ||
-        resolvedLayerId === undefined
-          ? undefined
-          : {
-              sourceBaseUrl,
-              sourceServiceId,
-              targetBaseUrl,
-              targetServiceId,
-              layerId: resolvedLayerId,
-              sampleSize: args.sampleSize,
-            },
+      reconciliationOptions,
     });
     report = remapLocalOutputPaths(stagedReport, stagedWorkingAppDir, workingAppDir);
     commitStagedOutputDirectory(stagedWorkingAppDir, workingAppDir, args.force);
@@ -1553,6 +1581,9 @@ async function runDemo(args: ParsedArgs): Promise<void> {
     discardStagedOutputDirectory(stagedWorkingAppDir);
   }
 
+  if (reportPath) {
+    writeReportFile(reportPath, report);
+  }
   if (report.import) {
     process.stdout.write(
       [
@@ -1631,7 +1662,6 @@ async function runDemo(args: ParsedArgs): Promise<void> {
   printArtifact(stdoutSummary);
 
   if (reportPath) {
-    writeOutputFilesAtomically([jsonOutput(reportPath, report)], args.force);
     process.stdout.write(`reportWritten=${reportPath}\n`);
   }
 
@@ -1655,6 +1685,7 @@ function parseArgs(argv: string[]): ParsedArgs | undefined {
       codemodTarget: "honua-compat",
       skipImport: false,
       skipReconcile: false,
+      credentialVariables: {},
       contentIncludeBasemap: true,
       contentIncludeFeatures: true,
       contentIncludeWebMaps: true,
@@ -1715,6 +1746,7 @@ function parseArgs(argv: string[]): ParsedArgs | undefined {
   let targetServiceId: string | undefined;
   let layerId: number | undefined;
   let sampleSize: number | undefined;
+  const credentialVariables: CredentialVariables = {};
   let fixtureName: string | undefined;
   let fixturesRoot: string | undefined;
   let outputDir: string | undefined;
@@ -2145,6 +2177,11 @@ function parseArgs(argv: string[]): ParsedArgs | undefined {
       i += 1;
       continue;
     }
+    if (isCredentialOption(token)) {
+      credentialVariables[token] = positional[i + 1] ?? "";
+      i += 1;
+      continue;
+    }
     if (token === "--source-service-id") {
       const next = positional[i + 1];
       if (!next) {
@@ -2300,6 +2337,7 @@ function parseArgs(argv: string[]): ParsedArgs | undefined {
     targetServiceId,
     layerId,
     sampleSize,
+    credentialVariables,
     fixtureNames,
     fixtureName,
     fixturesRoot,
@@ -2378,8 +2416,8 @@ function printUsage(): void {
       "  honua-js-migrate matrix [--report <file>]",
       "  honua-js-migrate runtime-matrix [--report <file>]",
       "  honua-js-migrate fixtures [<fixtures-root>] [--target <honua|honua-compat|honua-maplibre|esri-leaflet>] [--fixtures <name1,name2,...>] [--report <file>] [--fail-on-manual] [--fail-on-unhandled] [--fail-on-blocked] [--max-manual-ratio <0..1>] [--max-manual-intervention-ratio <0..1>]",
-      "  honua-js-migrate reconcile --source-base-url <url> --source-service-id <id> --target-base-url <url> --target-service-id <id> --layer-id <n> [--sample-size <n>] [--report <file>]",
-      "  honua-js-migrate demo [<fixture-name>] --acknowledge-mutations [--fixtures-root <dir>] [--output-dir <dir>] [--target <honua|honua-compat|honua-maplibre|esri-leaflet>] [--admin-base-url <url>] [--admin-api-key <key>] [--source-service-url <url>] [--layer-id <n>] [--table-name <name>] [--source-base-url <url>] [--source-service-id <id>] [--target-base-url <url>] [--target-service-id <id>] [--sample-size <n>] [--poll-interval-ms <n>] [--timeout-seconds <n>] [--skip-import] [--skip-reconcile] [--report <file>]",
+      "  honua-js-migrate reconcile --source-base-url <url> --source-service-id <id> --target-base-url <url> --target-service-id <id> --layer-id <n> [--sample-size <n>] [--source-token-env <VAR>] [--target-api-key-env <VAR>] [--report <file>]",
+      "  honua-js-migrate demo [<fixture-name>] --acknowledge-mutations [--fixtures-root <dir>] [--output-dir <dir>] [--target <honua|honua-compat|honua-maplibre|esri-leaflet>] [--admin-base-url <url>] [--admin-api-key <key>] [--source-service-url <url>] [--layer-id <n>] [--table-name <name>] [--source-base-url <url>] [--source-service-id <id>] [--target-base-url <url>] [--target-service-id <id>] [--sample-size <n>] [--source-token-env <VAR>] [--target-api-key-env <VAR>] [--poll-interval-ms <n>] [--timeout-seconds <n>] [--skip-import] [--skip-reconcile] [--report <file>]",
       "  honua-js-migrate content scan --portal <url> [--token <token>] [--report <file>]",
       "  honua-js-migrate content export --portal <url> --output-dir <dir> --acknowledge-mutations [--token <token>] [--exclude-features] [--exclude-webmaps] [--exclude-hosted-layers] [--report <file>]",
       "  honua-js-migrate content import --source <dir> --target <url> --acknowledge-mutations [--admin-api-key <key>] [--output-dir <dir>] [--table-prefix <prefix>] [--source-url-prefix <url>] [--target-url-prefix <url>] [--exclude-webmaps] [--exclude-hosted-layers] [--report <file>]",

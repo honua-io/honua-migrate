@@ -38,7 +38,7 @@ beforeAll(async () => {
     const isFailureTarget = url.searchParams.get("where") === "status = 'mismatch'";
 
     const payload = isCount
-      ? { count: isSource ? 3 : isFailureTarget ? 2 : 3 }
+      ? { count: 2 }
       : {
           features: isSource
             ? [
@@ -107,7 +107,9 @@ describe("migration cli reconcile", () => {
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("passed=yes");
-    expect(result.stdout).toContain("checks=feature-count:pass,geometry-validity:pass,attribute-keys:pass");
+    expect(result.stdout).toContain(
+      "checks=feature-count:pass,geometry-type:pass,geometry-validity:pass,attribute-keys:pass",
+    );
     expect(requestMethods).toEqual(["GET", "GET", "GET", "GET"]);
   });
 
