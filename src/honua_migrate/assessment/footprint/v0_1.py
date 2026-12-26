@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timezone
+import math
 from typing import Any
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
@@ -716,17 +717,21 @@ def _diagnostic_scope(diagnostic: Diagnostic) -> str:
     return "arcgis-online"
 
 
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def _extent_from_item(item: ItemRecord) -> dict[str, Any] | None:
     extent = getattr(item, "extent", None)
     if not isinstance(extent, list):
         return None
     bbox: list[float] | None = None
-    if len(extent) == 4 and all(isinstance(value, (int, float)) for value in extent):
+    if len(extent) == 4 and all(_is_finite_number(value) for value in extent):
         bbox = [float(value) for value in extent]
     elif (
         len(extent) == 2
         and all(isinstance(pair, list) and len(pair) == 2 for pair in extent)
-        and all(isinstance(value, (int, float)) for pair in extent for value in pair)
+        and all(_is_finite_number(value) for pair in extent for value in pair)
     ):
         bbox = [
             float(extent[0][0]),

@@ -11,6 +11,7 @@ explicitly so 429s respect the value rather than backing off blindly.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
@@ -74,6 +75,8 @@ def _parse_retry_after(value: str | None) -> float | None:
     except (TypeError, ValueError):
         seconds = None
     if seconds is not None:
+        if not math.isfinite(seconds):
+            return None
         return max(0.0, seconds)
     try:
         target = parsedate_to_datetime(text)
@@ -310,7 +313,12 @@ class ServerClient:
         # The source may return HTTP 200 with an embedded error envelope.
         if isinstance(body, dict) and isinstance(body.get("error"), dict):
             err = body["error"]
-            source_error_code = err.get("code") if isinstance(err.get("code"), int) else None
+            raw_code = err.get("code")
+            source_error_code = (
+                raw_code
+                if isinstance(raw_code, int) and not isinstance(raw_code, bool)
+                else None
+            )
             raw_message = err.get("message") if isinstance(err.get("message"), str) else None
             message = sanitize_message(raw_message, fallback="The source server returned an error")
             ctx = {"url": safe, "esriCode": source_error_code}

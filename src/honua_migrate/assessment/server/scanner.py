@@ -323,7 +323,15 @@ class ServerScanner:
                     gp_tasks = _parse_gp_tasks(body.get("tasks"))
                 service_data_type = _stringify(body.get("serviceDataType"))
                 if "singleFusedMapCache" in body:
-                    single_fused_map_cache = bool(body.get("singleFusedMapCache"))
+                    raw_cache = body.get("singleFusedMapCache")
+                    if isinstance(raw_cache, bool):
+                        single_fused_map_cache = raw_cache
+                    elif isinstance(raw_cache, str):
+                        lowered = raw_cache.strip().lower()
+                        if lowered == "true":
+                            single_fused_map_cache = True
+                        elif lowered == "false":
+                            single_fused_map_cache = False
                 # Enumerate source-specific dependencies (Utility Network / Parcel Fabric /
                 # LRS) with extent from the deep-probe body so the verdict can
                 # report counts, not just presence. Read-only metadata only.
@@ -464,7 +472,7 @@ def _parse_layers(value: Any) -> Iterable[LayerRecord]:
         if not isinstance(entry, dict):
             continue
         raw_id = entry.get("id")
-        if not isinstance(raw_id, int):
+        if isinstance(raw_id, bool) or not isinstance(raw_id, int):
             continue
         name = entry.get("name")
         parsed.append(

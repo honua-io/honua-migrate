@@ -34,10 +34,11 @@ export function preflightOutputPlan(plan: OutputPlan): PreparedOutputPlan {
 
   for (const filePath of files) {
     assertUsableParent(filePath);
-    if (!fs.existsSync(filePath)) {
+    const entry = fs.lstatSync(filePath, { throwIfNoEntry: false });
+    if (!entry) {
       continue;
     }
-    if (fs.lstatSync(filePath).isDirectory()) {
+    if (entry.isDirectory()) {
       throw new Error("An output file path refers to an existing directory.");
     }
     if (!force) {
@@ -87,7 +88,7 @@ export function writeOutputFilesAtomically(outputs: readonly OutputFile[], force
 
     if (prepared.force) {
       for (const output of staged) {
-        if (!fs.existsSync(output.targetPath)) {
+        if (!fs.lstatSync(output.targetPath, { throwIfNoEntry: false })) {
           continue;
         }
         output.backupPath = siblingTemporaryPath(output.targetPath, "bak");

@@ -21,6 +21,29 @@ _SENSITIVE_KEY = re.compile(
     re.IGNORECASE,
 )
 _BEARER_VALUE = re.compile(r"\bbearer\s+\S+", re.IGNORECASE)
+_EMBEDDED_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s<>'\"()\[\]{}]+")
+
+
+def _assert_url_safe(candidate: str, *, path: str) -> None:
+    try:
+        parsed = urlsplit(candidate)
+    except ValueError as exc:
+        raise MigrationError(
+            f"Artifact contains an invalid URL at {path}.",
+            exit_code=EXIT_VALIDATION_ERROR,
+        ) from exc
+    if not parsed.scheme:
+        return
+    if parsed.username is not None or parsed.password is not None:
+        raise MigrationError(
+            f"Artifact contains URL userinfo at {path}.",
+            exit_code=EXIT_VALIDATION_ERROR,
+        )
+    if parsed.query:
+        raise MigrationError(
+            f"Artifact contains a URL query string at {path}.",
+            exit_code=EXIT_VALIDATION_ERROR,
+        )
 
 
 def load_contract_schema(name: str) -> dict[str, Any]:
@@ -60,19 +83,9 @@ def assert_artifact_safe(value: Any, *, path: str = "$") -> None:
         )
     if "://" not in value:
         return
-    parsed = urlsplit(value)
-    if not parsed.scheme:
-        return
-    if parsed.username is not None or parsed.password is not None:
-        raise MigrationError(
-            f"Artifact contains URL userinfo at {path}.",
-            exit_code=EXIT_VALIDATION_ERROR,
-        )
-    if parsed.query:
-        raise MigrationError(
-            f"Artifact contains a URL query string at {path}.",
-            exit_code=EXIT_VALIDATION_ERROR,
-        )
+    _assert_url_safe(value, path=path)
+    for match in _EMBEDDED_URL.finditer(value):
+        _assert_url_safe(match.group(0), path=path)
 
 
 def validate_contract(name: str, payload: Mapping[str, Any]) -> None:

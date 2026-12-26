@@ -121,10 +121,16 @@ function createRepeatGuard(objectIdField: unknown): (features: readonly LayerFea
 function readObjectId({ attributes }: LayerFeature, objectIdField: string): string {
   const name = Object.keys(attributes).find((key) => key.toLowerCase() === objectIdField.toLowerCase());
   const objectId = name === undefined ? undefined : attributes[name];
-  if (typeof objectId !== "number" && typeof objectId !== "string") {
-    throw new Error("the sample has a feature without its object id");
+  if (typeof objectId === "number") {
+    if (!Number.isFinite(objectId)) {
+      throw new Error("the sample has a feature without its object id");
+    }
+    return String(objectId);
   }
-  return String(objectId);
+  if (typeof objectId === "string" && objectId.trim() !== "") {
+    return objectId;
+  }
+  throw new Error("the sample has a feature without its object id");
 }
 
 function readGeometryType(
@@ -143,7 +149,7 @@ function geometryTypeOf(geometry: unknown): string | undefined {
   if (!isObject(geometry)) {
     return undefined;
   }
-  if (typeof geometry.x === "number") {
+  if (typeof geometry.x === "number" && Number.isFinite(geometry.x)) {
     return "esriGeometryPoint";
   }
   if (Array.isArray(geometry.rings)) {

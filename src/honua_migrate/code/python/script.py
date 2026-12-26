@@ -1995,7 +1995,7 @@ def _job_id(document: Any) -> str | None:
         value = document.get(key)
         if isinstance(value, str) and value:
             return value
-        if isinstance(value, int):
+        if isinstance(value, int) and not isinstance(value, bool):
             return str(value)
     return None
 
