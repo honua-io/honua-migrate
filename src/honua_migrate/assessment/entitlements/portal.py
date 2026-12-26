@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 from urllib.parse import urljoin
 import logging
+import math
 
 from .diagnostics import (
     Diagnostic,
@@ -230,7 +231,13 @@ def _interpret_response(
     if status == 200 and isinstance(body, dict):
         error_obj = body.get("error") if isinstance(body, dict) else None
         if isinstance(error_obj, dict):
-            code = int(error_obj.get("code") or 0)
+            raw_code = error_obj.get("code")
+            if isinstance(raw_code, int) and not isinstance(raw_code, bool):
+                code = raw_code
+            elif isinstance(raw_code, str) and raw_code.strip().isdigit():
+                code = int(raw_code.strip())
+            else:
+                code = 0
             if code in {401, 498, 499} and soft_auth_failure:
                 diagnostics.append(
                     Diagnostic(
@@ -310,6 +317,16 @@ def _interpret_response(
     )
 
 
+def _count_or_none(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return int(value)
+    return None
+
+
 def _user_types_from_subscription(payload: Any) -> Iterable[UserTypeCount]:
     if not isinstance(payload, list):
         return []
@@ -325,8 +342,8 @@ def _user_types_from_subscription(payload: Any) -> Iterable[UserTypeCount]:
         out.append(
             UserTypeCount(
                 name=str(name),
-                total=int(total) if isinstance(total, (int, float)) else None,
-                assigned=int(assigned) if isinstance(assigned, (int, float)) else None,
+                total=_count_or_none(total),
+                assigned=_count_or_none(assigned),
             )
         )
     return out
@@ -345,11 +362,13 @@ def _user_types_from_license_types(payload: Any) -> Iterable[UserTypeCount]:
         name = entry.get("id") or entry.get("name")
         if not name:
             continue
-        total = entry.get("maxUsers") or entry.get("numberOfSeats")
+        total = entry.get("maxUsers")
+        if total is None:
+            total = entry.get("numberOfSeats")
         out.append(
             UserTypeCount(
                 name=str(name),
-                total=int(total) if isinstance(total, (int, float)) else None,
+                total=_count_or_none(total),
                 assigned=None,
             )
         )
@@ -379,7 +398,7 @@ def _augment_user_total(
     base: list[UserTypeCount], users_payload: dict[str, Any]
 ) -> list[UserTypeCount]:
     total = users_payload.get("total")
-    if not isinstance(total, int) or total < 0:
+    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
         return base
     # Esri's /users endpoint does not break down by license type; if the
     # caller learned nothing else, expose the org-wide total as the

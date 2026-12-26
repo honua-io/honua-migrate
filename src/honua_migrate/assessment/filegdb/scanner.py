@@ -404,8 +404,9 @@ def _spatial_reference(crs: Any) -> JsonObject:
             sr["wkid"] = _integer_or_none(crs.get("wkid"))
         if _integer_or_none(crs.get("latestWkid")) is not None:
             sr["latestWkid"] = _integer_or_none(crs.get("latestWkid"))
-        if crs.get("wkt"):
-            sr["wkt"] = str(crs["wkt"])
+        raw_wkt = crs.get("wkt")
+        if isinstance(raw_wkt, str) and raw_wkt.strip():
+            sr["wkt"] = raw_wkt.strip()
         return sr or {"wkt": "UNKNOWN"}
     if hasattr(crs, "to_epsg"):
         epsg = _integer_or_none(crs.to_epsg())
@@ -514,7 +515,11 @@ def _value_at(values: Sequence[Any], index: int) -> Any:
 def _integer_or_none(value: Any) -> int | None:
     if isinstance(value, bool) or value is None:
         return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return None
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None

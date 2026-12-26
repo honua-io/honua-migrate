@@ -35,7 +35,7 @@ from honua_migrate.assessment.redaction import sanitize_handoff_url
 geoserver_app = typer.Typer(help="Migrate GeoServer catalogs through Honua jobs.")
 
 _INVENTORY_SCHEMA = "honua-migrate/geoserver-inventory/v1"
-_SECRET_KEY = re.compile(r"(?i)(password|secret|token|api[_-]?key|authorization)")
+_SECRET_KEY = re.compile(r"(?i)(password|secret|token|api[_-]?key|authorization|credential)")
 _LOCAL_REFERENCE = re.compile(r"^env:([A-Za-z_][A-Za-z0-9_]*)$")
 _SERVER_REFERENCE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:[^\s]+$")
 _JOB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
@@ -86,7 +86,7 @@ def redact_artifact(value: Any, *, key: str = "") -> Any:
     if isinstance(value, list):
         return [redact_artifact(item) for item in value]
     if isinstance(value, str):
-        if value.startswith(("http://", "https://")):
+        if value.lower().startswith(("http://", "https://")):
             value = sanitize_handoff_url(value)
         return redact(value)
     return value
@@ -109,10 +109,26 @@ def validate_url(
     protect_transport: bool = False,
     allow_insecure_http: bool = False,
 ) -> str:
-    parsed = urlsplit(value)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    lower_value = value.lower()
+    if (
+        not value
+        or any(char.isspace() or char == "\\" for char in value)
+        or any(encoded in lower_value for encoded in ("%00", "%0a", "%0d"))
+    ):
+        raise MigrationError(f"{label} must not be blank or contain whitespace controls.")
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise MigrationError(f"{label} is not a valid HTTP(S) URL.") from exc
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or port == 0:
         raise MigrationError(f"{label} must be an absolute HTTP(S) URL.")
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
         raise MigrationError(
             f"{label} cannot contain credentials, a query, or a fragment."
         )
@@ -781,7 +797,7 @@ def _derive_run_outcome(
         return "failed"
     progress = terminal_job.get("progress")
     failed = progress.get("failedResources", 0) if isinstance(progress, Mapping) else 0
-    if isinstance(failed, int) and failed > 0:
+    if isinstance(failed, int) and not isinstance(failed, bool) and failed > 0:
         return "partial"
     ready_layer_ids = {
         step.get("stepId")

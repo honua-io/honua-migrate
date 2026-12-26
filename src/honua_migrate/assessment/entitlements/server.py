@@ -346,7 +346,13 @@ def _interpret_response(
     if status == 200 and isinstance(body, dict):
         error_obj = body.get("error")
         if isinstance(error_obj, dict):
-            code = int(error_obj.get("code") or 0)
+            raw_code = error_obj.get("code")
+            if isinstance(raw_code, int) and not isinstance(raw_code, bool):
+                code = raw_code
+            elif isinstance(raw_code, str) and raw_code.strip().isdigit():
+                code = int(raw_code.strip())
+            else:
+                code = 0
             if code in {401, 498, 499} and soft_auth_failure:
                 diagnostics.append(
                     Diagnostic(

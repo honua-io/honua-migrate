@@ -109,7 +109,7 @@ def _to_record(fc: dict[str, Any], diagnostics: list[Diagnostic]) -> dict[str, A
         "kind": "filegdb-feature-class",
         "name": name,
         "geometryType": None,
-        "sr": {"wkid": 4326},
+        "sr": {"wkt": "UNKNOWN"},
     }
     geom = fc.get("geometryType")
     if isinstance(geom, str):
@@ -126,6 +126,6 @@ def _to_record(fc: dict[str, Any], diagnostics: list[Diagnostic]) -> dict[str, A
             normalized = None
         record["geometryType"] = normalized
     count = fc.get("featureCount")
-    if isinstance(count, int) and count >= 0:
+    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
         record["featureCount"] = count
     return record

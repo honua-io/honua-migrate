@@ -25,6 +25,11 @@ export function encodeServiceIdPath(serviceId: string): string {
   return serviceId
     .split("/")
     .filter((segment) => segment.length > 0)
-    .map((segment) => encodeURIComponent(segment))
+    .map((segment) => {
+      if (segment === "." || segment === "..") {
+        throw new Error(`Invalid service ID path segment: ${segment}`);
+      }
+      return encodeURIComponent(segment);
+    })
     .join("/");
 }

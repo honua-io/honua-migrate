@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import logging
+import math
 import time
 from typing import Any, Callable
 from urllib.parse import ParseResult, parse_qsl, urlencode, urlparse, urlunparse
@@ -63,9 +64,10 @@ def normalize_portal_url(target: str) -> PortalUrls:
     path_lower = parsed.path.lower()
     marker = "/sharing/rest"
     marker_index = path_lower.find(marker)
-    if marker_index >= 0:
+    marker_end = marker_index + len(marker)
+    if marker_index >= 0 and (marker_end == len(path_lower) or path_lower[marker_end] == "/"):
         portal_path = parsed.path[:marker_index].rstrip("/")
-        sharing_path = parsed.path[: marker_index + len(marker)]
+        sharing_path = parsed.path[:marker_end]
     else:
         portal_path = parsed.path.rstrip("/")
         sharing_path = f"{portal_path}/sharing/rest" if portal_path else "/sharing/rest"
@@ -180,9 +182,16 @@ class PortalClient:
                 context={"url": redact_url(url)},
             )
 
-        payload = self._parse_json(response, safe_request_url)
         if response.status_code >= 400:
-            raise self._status_error(response.status_code, safe_request_url, payload)
+            try:
+                error_payload = response.json()
+            except ValueError:
+                error_payload = {}
+            if not isinstance(error_payload, dict):
+                error_payload = {}
+            raise self._status_error(response.status_code, safe_request_url, error_payload)
+
+        payload = self._parse_json(response, safe_request_url)
 
         api_error = self._api_error(payload, safe_request_url)
         if api_error:
@@ -245,11 +254,11 @@ class PortalClient:
         if source_error_code is not None:
             context["esriCode"] = source_error_code
 
-        if status_code == 401 or source_error_code in {498, 499}:
+        if status_code == 401 or source_error_code in {401, 498, 499}:
             return PortalAuthError("The source portal rejected the provided credential.", context=context)
-        if status_code == 403:
+        if status_code == 403 or source_error_code == 403:
             return PortalForbiddenError(message or "The source portal denied access.", context=context)
-        if status_code == 404:
+        if status_code == 404 or source_error_code == 404:
             return PortalNotFoundError(message or "The source portal resource was not found.", context=context)
         if status_code == 429 or source_error_code == 429:
             return PortalRateLimitedError("The source portal rate limited the scan.", context=context)
@@ -279,17 +288,23 @@ def _sanitize_message(message: str) -> str:
 
 
 def _coerce_int(value: Any) -> int | None:
+    if isinstance(value, bool) or isinstance(value, float):
+        return None
+    if isinstance(value, int):
+        return value
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
 def _parse_retry_after(value: str) -> float | None:
     try:
-        return max(0.0, float(value))
+        seconds = float(value)
     except ValueError:
         pass
+    else:
+        return max(0.0, seconds) if math.isfinite(seconds) else None
     try:
         parsed = parsedate_to_datetime(value)
     except (TypeError, ValueError):

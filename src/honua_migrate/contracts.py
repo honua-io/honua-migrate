@@ -84,7 +84,13 @@ class EngineReport:
 def plan_digest(payload: Mapping[str, Any]) -> str:
     """Return the canonical SHA-256 identity for an unsigned plan payload."""
 
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    canonical = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 

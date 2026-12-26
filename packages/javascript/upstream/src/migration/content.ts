@@ -241,7 +241,8 @@ export async function runContentExport(options: ContentExportOptions): Promise<C
     for (const item of scan.webMaps) {
       const itemId = item.id;
       const data = await fetchPortalItemData(scan.portalUrl, itemId, options.token, fetchFn);
-      const fileName = `${safeFileName(item.title || itemId)}-${itemId}.webmap.json`;
+      const safeItemId = safeFileName(itemId);
+      const fileName = `${safeFileName(item.title || itemId)}-${safeItemId}.webmap.json`;
       const absolutePath = path.join(webMapsDir, fileName);
       fs.writeFileSync(absolutePath, stringifyArtifact(data), "utf8");
       exportedWebMaps.push({
@@ -262,7 +263,7 @@ export async function runContentExport(options: ContentExportOptions): Promise<C
         continue;
       }
 
-      const serviceDir = path.join(layersRootDir, `${safeFileName(item.title || item.id)}-${item.id}`);
+      const serviceDir = path.join(layersRootDir, `${safeFileName(item.title || item.id)}-${safeFileName(item.id)}`);
       fs.mkdirSync(serviceDir, { recursive: true });
 
       const serviceMetadata = asRecord(
@@ -424,6 +425,10 @@ export async function runContentImport(options: ContentImportOptions): Promise<C
     for (const webMap of manifest.webMaps) {
       const inputPath = path.resolve(sourceDir, webMap.webMapPath);
       try {
+        const relativeInput = path.relative(sourceDir, inputPath);
+        if (relativeInput.startsWith("..") || path.isAbsolute(relativeInput)) {
+          throw new Error(`WebMap path escapes source directory: ${webMap.webMapPath}`);
+        }
         const input = JSON.parse(fs.readFileSync(inputPath, "utf8")) as WebMapJson;
         const { webMapJson, rewrittenUrlCount } = rewriteWebMapUrls(
           input,
@@ -677,7 +682,7 @@ async function searchPortalItems(
     }
 
     const nextStart = readOptionalNumber(payloadRecord, "nextStart");
-    if (!nextStart || nextStart <= 0) {
+    if (!nextStart || !Number.isSafeInteger(nextStart) || nextStart <= start) {
       break;
     }
     start = nextStart;
@@ -1134,6 +1139,9 @@ async function fetchJson(fetchFn: typeof fetch, url: string): Promise<unknown> {
     try {
       body = JSON.parse(text);
     } catch {
+      if (response.ok) {
+        throw new Error("GeoServices REST request returned invalid JSON.");
+      }
       body = {};
     }
   }
@@ -1163,7 +1171,7 @@ function resolvePortalSharingRestBase(portalUrl: string): string {
 }
 
 function quotePortalQueryValue(value: string): string {
-  return `"${value.replaceAll('"', '\\"')}"`;
+  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }
 
 function normalizeBaseUrl(baseUrl: string): string {

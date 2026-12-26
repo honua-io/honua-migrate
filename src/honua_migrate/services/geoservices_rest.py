@@ -133,7 +133,12 @@ def _safe_url(
     ):
         raise GeoServicesMigrationError("URLs must not be blank or contain whitespace controls.")
     parsed = urlsplit(value)
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
         raise GeoServicesMigrationError("URLs must not contain credentials, query strings, or fragments.")
     if allow_relative:
         if (
@@ -451,6 +456,10 @@ class GeoServicesClient:
             protect_transport=True,
             allow_insecure_http=self.allow_insecure_http,
         )
+        if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
+            raise GeoServicesMigrationError("Timeout must be finite and positive.")
+        if isinstance(self.retries, bool) or self.retries < 0:
+            raise GeoServicesMigrationError("Retries must be a non-negative integer.")
 
     @classmethod
     def from_options(
@@ -1396,8 +1405,8 @@ def _handoff_effort(
         )
     effort: dict[str, Any] = {"consent": True}
     if elapsed_seconds is not None:
-        if elapsed_seconds < 0:
-            raise GeoServicesMigrationError("--elapsed-seconds must not be negative.")
+        if not math.isfinite(elapsed_seconds) or elapsed_seconds < 0:
+            raise GeoServicesMigrationError("--elapsed-seconds must be finite and not negative.")
         effort["elapsedSeconds"] = elapsed_seconds
     if manual_interventions is not None:
         effort["manualInterventions"] = manual_interventions

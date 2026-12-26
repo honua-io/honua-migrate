@@ -509,7 +509,10 @@ def _epoch_millis_to_iso(value: Any) -> str | None:
     timestamp = _optional_int(value)
     if timestamp is None:
         return None
-    return datetime.fromtimestamp(timestamp / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
+    try:
+        return datetime.fromtimestamp(timestamp / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def _optional_str(value: Any) -> str | None:
@@ -526,9 +529,13 @@ def _optional_bool(value: Any) -> bool | None:
 
 
 def _optional_int(value: Any) -> int | None:
+    if isinstance(value, bool) or isinstance(value, float):
+        return None
+    if isinstance(value, int):
+        return value
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

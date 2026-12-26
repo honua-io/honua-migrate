@@ -228,22 +228,42 @@ function computeGeometryValidityRatio({ features, geometryType }: LayerObservati
   return features.filter(isFeatureGeometryValid).length / features.length;
 }
 
+function isFiniteCoordinatePair(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length >= 2 &&
+    typeof value[0] === "number" &&
+    Number.isFinite(value[0]) &&
+    typeof value[1] === "number" &&
+    Number.isFinite(value[1])
+  );
+}
+
+function isNonEmptyCoordinateArray(value: unknown): boolean {
+  return Array.isArray(value) && value.length > 0 && value.every(isFiniteCoordinatePair);
+}
+
 function isFeatureGeometryValid({ geometry }: LayerFeature): boolean {
   if (!isObject(geometry)) {
     return false;
   }
 
-  if (typeof geometry.x === "number" && typeof geometry.y === "number") {
+  if (
+    typeof geometry.x === "number" &&
+    Number.isFinite(geometry.x) &&
+    typeof geometry.y === "number" &&
+    Number.isFinite(geometry.y)
+  ) {
     return true;
   }
   if (Array.isArray(geometry.rings)) {
-    return geometry.rings.length > 0;
+    return geometry.rings.length > 0 && geometry.rings.every(isNonEmptyCoordinateArray);
   }
   if (Array.isArray(geometry.paths)) {
-    return geometry.paths.length > 0;
+    return geometry.paths.length > 0 && geometry.paths.every(isNonEmptyCoordinateArray);
   }
   if (Array.isArray(geometry.points)) {
-    return geometry.points.length > 0;
+    return isNonEmptyCoordinateArray(geometry.points);
   }
 
   return false;

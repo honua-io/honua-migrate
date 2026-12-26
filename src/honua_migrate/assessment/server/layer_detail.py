@@ -246,11 +246,11 @@ def _parse_spatial_reference(extent: Any) -> dict[str, Any]:
     if not isinstance(sr, dict):
         return {}
     result: dict[str, Any] = {}
-    wkid = sr.get("wkid")
-    if isinstance(wkid, int):
+    wkid = _optional_int(sr.get("wkid"))
+    if wkid is not None:
         result["wkid"] = wkid
-    latest = sr.get("latestWkid")
-    if isinstance(latest, int):
+    latest = _optional_int(sr.get("latestWkid"))
+    if latest is not None:
         result["latestWkid"] = latest
     wkt = sr.get("wkt")
     if isinstance(wkt, str) and wkt:
