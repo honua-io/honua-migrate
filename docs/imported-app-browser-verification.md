@@ -8,7 +8,7 @@ tags: [javascript, migration, testing]
 
 The existing migration pipeline can run an app's own browser script. That alone
 does not establish that the app used imported data: a synthetic service or a
-retained Esri endpoint can still make its UI look correct. The independent
+retained source endpoint can still make its UI look correct. The independent
 `packages/javascript/upstream/scripts/verify-imported-app.mjs` observer checks
 the app's requests and visible behavior against a frozen authored baseline.
 
@@ -71,8 +71,8 @@ or altered features are not.
 
 The helper allows the exact imported layer metadata/query endpoint and static
 resources from the app's origin. It refuses other operational endpoints, external
-assets, ArcGIS runtime paths and WebSockets, and blocks service workers. This
-restricted profile does not silently allow public Esri basemaps. Apps requiring
+assets, source runtime paths and WebSockets, and blocks service workers. This
+restricted profile does not silently allow public vendor basemaps. Apps requiring
 such resources need an explicitly scoped driver extension before this observer
 can test them. Inline bundled code is not an independently verified dependency
 inventory; retain the existing installed-package/build checks for that purpose.
@@ -102,7 +102,7 @@ performance, auth and error scenarios.
 `npm run test:imported-app` runs Chromium against deliberately synthetic harness
 fixtures. Controls reject a lying UI with no query, attribute/geometry loss,
 extra records, an error envelope with plausible rows, incorrect visible state,
-backend fallback and ArcGIS runtime requests. They also reject changed baseline,
+backend fallback and source runtime requests. They also reject changed baseline,
 server or import identity and unexecuted or ambiguous import mappings.
 These controls prove the observer; they never stand in for a live migration.
 

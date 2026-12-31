@@ -462,7 +462,7 @@ fixture layout and refresh protocol. Additional developer docs:
 
 IP and licensing posture (clean-room formats via GDAL/community readers, no
 rehosting of licensed data, no embedded proprietary assets) is documented in
-[`docs/compliance/esri-ip-and-licensing-guardrails.md`](docs/compliance/esri-ip-and-licensing-guardrails.md).
+[`docs/compliance/ip-and-licensing-guardrails.md`](docs/compliance/ip-and-licensing-guardrails.md).
 
 Migration implementation ownership, retained SDK/server API boundaries,
 release provenance, licensing, and legacy-entry removal gates are defined in
@@ -474,7 +474,7 @@ invocation path are documented in the
 ## Source API attribution
 
 Portal Sharing REST and the server administration APIs used by the assessment
-scanners are documented by Esri for ArcGIS Online and ArcGIS Enterprise.
+scanners are documented by the source platform vendor for its hosted and self-hosted portals.
 GeoServices REST describes the service catalog surface; administration, RBAC,
 and usage-report endpoints remain specific to those source products. Other
 implementations are supported only where their API behavior matches the tested
@@ -483,7 +483,7 @@ and source wire values stay unchanged in saved assessment artifacts.
 
 ## Related Honua projects
 
-- [honua-server](https://github.com/honua-io/honua-server) — the flagship multi-protocol geospatial server (GeoServices REST, OGC API, WMS/WFS/WMTS/WCS, STAC, vector tiles, and more) with protocol-level compatibility for selected, operation-scoped Esri client workflows, bounded by its published [compatibility matrix](https://github.com/honua-io/honua-server/blob/trunk/docs/reference/compatibility/geoservices-parity.md) and [certified client envelope](https://github.com/honua-io/honua-server/blob/trunk/docs/gis/CLIENT_CERTIFICATION_ROSTER.md); the migration target this tool sizes.
+- [honua-server](https://github.com/honua-io/honua-server) — the flagship multi-protocol geospatial server (GeoServices REST, OGC API, WMS/WFS/WMTS/WCS, STAC, vector tiles, and more) with protocol-level compatibility for selected, operation-scoped GeoServices client workflows, bounded by its published [compatibility matrix](https://github.com/honua-io/honua-server/blob/trunk/docs/reference/compatibility/geoservices-parity.md) and [certified client envelope](https://github.com/honua-io/honua-server/blob/trunk/docs/gis/CLIENT_CERTIFICATION_ROSTER.md); the migration target this tool sizes.
 - [honua-console](https://github.com/honua-io/honua-console) — unified web console (Studio, Catalog, Operate, Share).
 - [honua-helm](https://github.com/honua-io/honua-helm) — Helm chart, the Kubernetes deploy path.
 - [geobench](https://github.com/honua-io/geobench) — open, vendor-neutral benchmark suite for geospatial servers.

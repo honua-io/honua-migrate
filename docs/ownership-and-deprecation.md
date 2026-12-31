@@ -56,7 +56,7 @@ Collect is not a migration source or runtime dependency, and no Collect code
 moves into this repository. This repository may call documented server APIs,
 but must not copy server implementation into the Apache-2.0 distribution.
 Third-party and proprietary boundaries remain subject to the
-[Esri IP and licensing guardrails](compliance/esri-ip-and-licensing-guardrails.md).
+[IP and licensing guardrails](compliance/ip-and-licensing-guardrails.md).
 
 ## Compatibility window
 
@@ -129,4 +129,4 @@ launcher. Co-installed live execution uses the collision-free
 
 Use `honua-migrate services geoservices-rest` for GeoServices REST service migration. The vendor-named command group is not an alias. HTTP paths, request payloads and saved artifact identifiers retain their existing contract. An environment credential reference can use `env:GEOSERVICES_REST_TOKEN`.
 
-Source product names in the assessment documentation identify Esri-specific administration APIs and schema values. They do not imply support for every hosted GIS portal or for non-standard administrative endpoints on other GeoServices REST implementations.
+Source product names in the assessment documentation identify source-specific administration APIs and schema values. They do not imply support for every hosted GIS portal or for non-standard administrative endpoints on other GeoServices REST implementations.

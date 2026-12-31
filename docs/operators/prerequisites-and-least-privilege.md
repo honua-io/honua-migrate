@@ -162,4 +162,4 @@ org settings) and the portal-facing reads will work under it.
 
 *This is operational guidance, not a security or legal determination; validate
 against your own org's policies. See also the
-[IP and licensing clean-room guardrails](../compliance/esri-ip-and-licensing-guardrails.md).*
+[IP and licensing clean-room guardrails](../compliance/ip-and-licensing-guardrails.md).*

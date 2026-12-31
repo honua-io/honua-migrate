@@ -1,7 +1,7 @@
 ---
 type: reference
 title: "GeoServices REST existing-app handoff"
-description: "The bounded incremental import path for one GeoServices REST service and the source-to-target ID mapping used by a retained Esri ArcGIS Maps SDK for JavaScript application."
+description: "The bounded incremental import path for one GeoServices REST service and the source-to-target ID mapping used by a retained JavaScript map application."
 resource: "https://github.com/honua-io/honua-migrate/tree/trunk/schemas"
 tags: [geoservices-rest, handoff, incremental]
 ---
@@ -11,7 +11,7 @@ tags: [geoservices-rest, handoff, incremental]
 import path for one GeoServices REST service: discover a service, review its
 dependency closure and fidelity in a plan, apply it, verify the result, and
 export the target endpoint plus the source-to-target service/layer ID mapping
-that an application using the Esri ArcGIS Maps SDK for JavaScript will use.
+that an application using the source platform's JavaScript map SDK will use.
 
 ## Scope and dependency closure
 
@@ -38,7 +38,7 @@ which the job ID is read and cross-checked against the plan) or an explicit
 
 `--mode` is required and is exactly one of:
 
-- `read-only-coexistence` — the existing Esri JS app keeps running against
+- `read-only-coexistence` — the existing JavaScript app keeps running against
   the original source; Honua is a read replica. The command refuses to emit
   the artifact unless the operator also proves the source is still serving
   the declared baseline (`--source-still-serving`, `--baseline-evidence`) and
@@ -49,7 +49,7 @@ which the job ID is read and cross-checked against the plan) or an explicit
 
 The artifact always records `runtime: existing-esri-js-retained` and a
 pinned `--client-version` — this is a coexistence handoff for the retained
-Esri client, never framed as a completed Honua SDK conversion. `--source-change`
+source client, never framed as a completed Honua SDK conversion. `--source-change`
 (repeatable: `endpoint`, `ids`, `auth`, or `none`) is required and `none`
 cannot be combined with an actual change, so the artifact can never claim
 "zero-change" while also reporting one.
