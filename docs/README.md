@@ -18,7 +18,7 @@ Pick the path that matches where you are.
 Start with [what this repository owns](ownership-and-deprecation.md) for the
 scope. [The assessment command guide](assessment-transition.md) shows the
 current command and Python import paths. If licensing is the question, the
-[Esri IP and licensing guardrails](compliance/esri-ip-and-licensing-guardrails.md)
+[IP and licensing guardrails](compliance/ip-and-licensing-guardrails.md)
 set out the rules the tooling is built to observe.
 
 ## Getting approval to run it

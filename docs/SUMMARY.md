@@ -14,7 +14,7 @@
 
 ## Concepts
 
-* [Esri IP and licensing guardrails](compliance/esri-ip-and-licensing-guardrails.md)
+* [IP and licensing guardrails](compliance/ip-and-licensing-guardrails.md)
 * [What this repository owns](ownership-and-deprecation.md)
 
 ## Reference
